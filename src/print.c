@@ -303,6 +303,13 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
                     if (print_context.printing_a_match && opts.color) {
                         fprintf(out_fd, "%s", color_reset);
                     }
+                    /* A final stream line may not have a newline of its own.
+                     * Match-only and truncated output already wrote one. */
+                    if (opts.search_stream && !opts.only_matching &&
+                        i == buf_len && buf_len > 0 && buf[i - 1] != '\n' &&
+                        (opts.width == 0 || buf_len - print_context.prev_line_offset <= opts.width)) {
+                        fputc('\n', out_fd);
+                    }
                 }
             }
 
