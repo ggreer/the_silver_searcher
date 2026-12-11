@@ -219,8 +219,8 @@ static int path_ignore_search(const ignores *ig, const char *path, const char *f
     }
 
     ag_asprintf(&temp, "%s/%s", path[0] == '.' ? path + 1 : path, filename);
-    //ig->abs_path has its leading slash stripped, so we have to strip the leading slash
-    //of temp as well
+    // ig->abs_path has its leading slash stripped, so we have to strip the leading slash
+    // of temp as well
     temp_start_pos = (temp[0] == '/') ? 1 : 0;
 
     if (strncmp(temp + temp_start_pos, ig->abs_path, ig->abs_path_len) == 0) {

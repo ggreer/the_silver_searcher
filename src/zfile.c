@@ -165,10 +165,10 @@ decompress_open(int fd, const char *mode, ag_compression_type ctype) {
         goto out;
 
     /*
-	 * No validation of compression type is done -- file is assumed to
-	 * match input.  In Ag, the compression type is already detected, so
-	 * that's ok.
-	 */
+     * No validation of compression type is done -- file is assumed to
+     * match input.  In Ag, the compression type is already detected, so
+     * that's ok.
+     */
     cookie = malloc(sizeof *cookie);
     if (cookie == NULL) {
         errno = ENOMEM;
@@ -266,9 +266,9 @@ zfile_read(void *cookie_, char *buf, size_t size) {
             break;
 
         /*
-		 * If we have not satisfied read, the output buffer must be
-		 * empty.
-		 */
+         * If we have not satisfied read, the output buffer must be
+         * empty.
+         */
         assert(cookie->stream.gz.next_out ==
                &cookie->outbuf[cookie->outbuf_start]);
 

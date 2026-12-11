@@ -363,8 +363,8 @@ void parse_options(int argc, char **argv, char **base_paths[], char **paths[]) {
     }
 
     /* If we're not outputting to a terminal. change output to:
-        * turn off colors
-        * print filenames on every line
+     * turn off colors
+     * print filenames on every line
      */
     if (!isatty(fileno(stdout))) {
         opts.color = 0;
