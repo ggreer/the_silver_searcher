@@ -320,7 +320,7 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
             }
 
             /* File doesn't end with a newline. Print one so the output is pretty. */
-            if (i == buf_len && buf[i - 1] != '\n') {
+            if (i == buf_len && buf_len > 0 && buf[i - 1] != '\n') {
                 fputc('\n', out_fd);
             }
         }
