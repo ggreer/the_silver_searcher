@@ -604,27 +604,27 @@ void search_dir(ignores *ig, const char *base_path, const char *path, const int 
         queue_item = NULL;
         dir = dir_list[i];
         ag_asprintf(&dir_full_path, "%s/%s", path, dir->d_name);
+
+        ag_file_class_t fclass;
+        if (classify_path(path, dir, opts.one_dev, &fclass) != 0) {
+            log_err("Skipping %s: Error classifying file type.", dir->d_name);
+            goto cleanup;
+        }
+
 #ifndef _WIN32
-        if (opts.one_dev) {
-            struct stat s;
-            if (lstat(dir_full_path, &s) != 0) {
-                log_err("Failed to get device information for %s. Skipping...", dir->d_name);
-                goto cleanup;
-            }
-            if (s.st_dev != original_dev) {
-                log_debug("File %s crosses a device boundary (is probably a mount point.) Skipping...", dir->d_name);
-                goto cleanup;
-            }
+        if (opts.one_dev && fclass.dev != AG_NODEV && fclass.dev != original_dev) {
+            log_debug("File %s crosses a device boundary (is probably a mount point.) Skipping...", dir->d_name);
+            goto cleanup;
         }
 #endif
 
         /* If a link points to a directory then we need to treat it as a directory. */
-        if (!opts.follow_symlinks && is_symlink(path, dir)) {
+        if (!opts.follow_symlinks && fclass.is_symlink) {
             log_debug("File %s ignored becaused it's a symlink", dir->d_name);
             goto cleanup;
         }
 
-        if (!is_directory(path, dir)) {
+        if (!fclass.is_dir) {
             if (opts.file_search_regex) {
                 rc = pcre_exec(opts.file_search_regex, NULL, dir_full_path, strlen(dir_full_path),
                                0, 0, offset_vector, 3);

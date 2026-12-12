@@ -302,12 +302,18 @@ int filename_filter(const char *path, const struct dirent *dir, void *baton) {
         }
     }
 
-    if (!opts.follow_symlinks && is_symlink(path, dir)) {
+    ag_file_class_t fclass;
+    if (classify_path(path, dir, 0, &fclass) != 0) {
+        log_err("Skipping %s: Error classifying file type.", dir->d_name);
+        return 0;
+    }
+
+    if (!opts.follow_symlinks && fclass.is_symlink) {
         log_debug("File %s ignored becaused it's a symlink", dir->d_name);
         return 0;
     }
 
-    if (is_named_pipe(path, dir)) {
+    if (fclass.is_named_pipe) {
         log_debug("%s ignored because it's a named pipe or socket", path);
         return 0;
     }
@@ -359,7 +365,7 @@ int filename_filter(const char *path, const struct dirent *dir, void *baton) {
             return 0;
         }
 
-        if (is_directory(path, dir)) {
+        if (fclass.is_dir) {
 #ifndef HAVE_DIRENT_DNAMLEN
             if (!filename_len) {
                 filename_len = strlen(filename);

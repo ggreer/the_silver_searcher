@@ -6,7 +6,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/param.h>
 #include <sys/time.h>
+#include <sys/types.h>
 
 #include "config.h"
 #include "log.h"
@@ -59,6 +61,19 @@ typedef union {
     uint16_t as_word;
 } word_t;
 
+#ifdef NODEV
+#define AG_NODEV ((dev_t)NODEV)
+#else
+#define AG_NODEV ((dev_t) - 1)
+#endif
+
+typedef struct {
+    int is_symlink;
+    int is_named_pipe;
+    int is_dir;
+    dev_t dev;
+} ag_file_class_t;
+
 void free_strings(char **strs, const size_t strs_len);
 
 void generate_alpha_skip(const char *find, size_t f_len, size_t skip_lookup[], const int case_sensitive);
@@ -79,7 +94,6 @@ size_t invert_matches(const char *buf, const size_t buf_len, match_t matches[], 
 void realloc_matches(match_t **matches, size_t *matches_size, size_t matches_len);
 void compile_study(pcre **re, pcre_extra **re_extra, char *q, const int pcre_opts, const int study_opts);
 
-
 int is_binary(const void *buf, const size_t buf_len);
 int is_regex(const char *query);
 int is_fnmatch(const char *filename);
@@ -90,9 +104,7 @@ int is_wordchar(char ch);
 
 int is_lowercase(const char *s);
 
-int is_directory(const char *path, const struct dirent *d);
-int is_symlink(const char *path, const struct dirent *d);
-int is_named_pipe(const char *path, const struct dirent *d);
+int classify_path(const char *path, const struct dirent *d, int need_dev, ag_file_class_t *out);
 
 void die(const char *fmt, ...);
 

@@ -466,76 +466,57 @@ int is_lowercase(const char *s) {
     return TRUE;
 }
 
-int is_directory(const char *path, const struct dirent *d) {
-#ifdef HAVE_DIRENT_DTYPE
-    /* Some filesystems, e.g. ReiserFS, always return a type DT_UNKNOWN from readdir or scandir. */
-    /* Call stat if we don't find DT_DIR to get the information we need. */
-    /* Also works for symbolic links to directories. */
-    if (d->d_type != DT_UNKNOWN && d->d_type != DT_LNK) {
-        return d->d_type == DT_DIR;
-    }
-#endif
-    char *full_path;
-    struct stat s;
-    ag_asprintf(&full_path, "%s/%s", path, d->d_name);
-    if (stat(full_path, &s) != 0) {
-        free(full_path);
-        return FALSE;
-    }
-#ifdef _WIN32
-    int is_dir = GetFileAttributesA(full_path) & FILE_ATTRIBUTE_DIRECTORY;
-#else
-    int is_dir = S_ISDIR(s.st_mode);
-#endif
-    free(full_path);
-    return is_dir;
-}
+int classify_path(const char *path, const struct dirent *d, int need_dev, ag_file_class_t *out) {
+    out->is_symlink = FALSE;
+    out->is_named_pipe = FALSE;
+    out->is_dir = FALSE;
+    out->dev = AG_NODEV;
 
-int is_symlink(const char *path, const struct dirent *d) {
 #ifdef _WIN32
     char full_path[MAX_PATH + 1] = { 0 };
     sprintf(full_path, "%s\\%s", path, d->d_name);
-    return (GetFileAttributesA(full_path) & FILE_ATTRIBUTE_REPARSE_POINT);
+    DWORD attrs = GetFileAttributesA(full_path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        return -1;
+    }
+    out->is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    out->is_symlink = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    return 0;
 #else
 #ifdef HAVE_DIRENT_DTYPE
     /* Some filesystems, e.g. ReiserFS, always return a type DT_UNKNOWN from readdir or scandir. */
-    /* Call lstat if we find DT_UNKNOWN to get the information we need. */
-    if (d->d_type != DT_UNKNOWN) {
-        return (d->d_type == DT_LNK);
+    /* Fall back to calling stat/lstat in that case. */
+    /* Also works for symbolic links to directories. */
+    if (d->d_type != DT_UNKNOWN && (!opts.follow_symlinks || d->d_type != DT_LNK) && !need_dev) {
+        out->is_symlink = (d->d_type == DT_LNK);
+        out->is_dir = (d->d_type == DT_DIR);
+        out->is_named_pipe = (d->d_type == DT_FIFO || d->d_type == DT_SOCK);
+        return 0;
     }
 #endif
+
     char *full_path;
     struct stat s;
     ag_asprintf(&full_path, "%s/%s", path, d->d_name);
-    if (lstat(full_path, &s) != 0) {
-        free(full_path);
-        return FALSE;
-    }
+
+    int rc = opts.follow_symlinks ? stat(full_path, &s) : lstat(full_path, &s);
     free(full_path);
-    return S_ISLNK(s.st_mode);
+    if (rc != 0) {
+        return -1;
+    }
+
+    out->is_symlink = S_ISLNK(s.st_mode);
+    out->is_dir = S_ISDIR(s.st_mode);
+    out->is_named_pipe = S_ISFIFO(s.st_mode)
+#ifdef S_ISSOCK
+                         || S_ISSOCK(s.st_mode)
+#endif
+        ;
+    out->dev = s.st_dev;
+    return 0;
 #endif
 }
 
-int is_named_pipe(const char *path, const struct dirent *d) {
-#ifdef HAVE_DIRENT_DTYPE
-    if (d->d_type != DT_UNKNOWN && d->d_type != DT_LNK) {
-        return d->d_type == DT_FIFO || d->d_type == DT_SOCK;
-    }
-#endif
-    char *full_path;
-    struct stat s;
-    ag_asprintf(&full_path, "%s/%s", path, d->d_name);
-    if (stat(full_path, &s) != 0) {
-        free(full_path);
-        return FALSE;
-    }
-    free(full_path);
-    return S_ISFIFO(s.st_mode)
-#ifdef S_ISSOCK
-           || S_ISSOCK(s.st_mode)
-#endif
-        ;
-}
 
 void ag_asprintf(char **ret, const char *fmt, ...) {
     va_list args;
