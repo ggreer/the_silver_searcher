@@ -167,7 +167,7 @@ void generate_hash(const char *find, const size_t f_len, uint8_t *h_table, const
             memcpy(&word.as_chars, find + i, sizeof(uint16_t));
             int cap_index;
             // Capitalize the letters whose corresponding bits in caps_set are 1
-            for (cap_index = 0; caps_set >> cap_index; cap_index++) {
+            for (cap_index = 0; cap_index < (int)sizeof(word.as_chars); cap_index++) {
                 if ((caps_set >> cap_index) & 1)
                     word.as_chars[cap_index] -= 'a' - 'A';
             }
