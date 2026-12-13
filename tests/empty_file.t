@@ -2,18 +2,31 @@ Setup:
 
   $ . $TESTDIR/setup.sh
   $ touch empty.txt
-  $ printf 'foo\n' > nonempty.txt
+  $ printf 'foo' > nonempty.txt
 
-Regression test for a segfault: searching an empty file with a zero-length
-query (ag -a . empty.txt) crashed in print_file_matches(), which read
-buf[i - 1] with i == buf_len == 0. ag must exit with a normal status,
-never a signal.
+The whole-file match for an empty file is printed on its own line:
 
-Searching an empty file with a zero-length query must not crash:
+  $ ag -a . empty.txt
+  1:
 
-  $ ag -a . empty.txt > /dev/null
+  $ ag -a -B1 . empty.txt
+  1:
 
-  $ ag -a . empty.txt nonempty.txt > /dev/null
+  $ ag -a . empty.txt nonempty.txt
+  empty.txt:1:
+  nonempty.txt:1:foo
+
+Each output format terminates the empty match with exactly one newline:
+
+  $ ag -a -o . empty.txt > only-matching.out
+  $ sed -n l only-matching.out
+  $
+
+  $ ag -a --ackmate . empty.txt
+  1;0 0:
+
+  $ ag -a --vimgrep . empty.txt
+  empty.txt:1:1:
 
   $ ag -a -c . empty.txt nonempty.txt > /dev/null
 

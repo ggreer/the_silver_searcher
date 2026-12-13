@@ -130,13 +130,13 @@ void print_path_count(const char *path, const char sep, const size_t count) {
     }
 }
 
-void print_line(const char *buf, size_t buf_pos, size_t prev_line_offset) {
-    size_t write_chars = buf_pos - prev_line_offset + 1;
+void print_line(const char *buf, size_t line_start, size_t line_end) {
+    size_t write_chars = line_end - line_start;
     if (opts.width > 0 && opts.width < write_chars) {
         write_chars = opts.width;
     }
 
-    fwrite(buf + prev_line_offset, 1, write_chars, out_fd);
+    fwrite(buf + line_start, 1, write_chars, out_fd);
 }
 
 void print_binary_file_matches(const char *path) {
@@ -218,6 +218,7 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
 
         if (i == buf_len || buf[i] == '\n') {
             if (print_context.lines_since_last_match == 0) {
+                size_t line_end = i + (i < buf_len);
                 if (opts.print_path == PATH_PRINT_EACH_LINE && !opts.search_stream) {
                     print_path(path, ':');
                 }
@@ -231,13 +232,13 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
                                 matches[print_context.last_printed_match].end - matches[print_context.last_printed_match].start);
                         print_context.last_printed_match == cur_match - 1 ? fputc(':', out_fd) : fputc(',', out_fd);
                     }
-                    print_line(buf, i, print_context.prev_line_offset);
+                    print_line(buf, print_context.prev_line_offset, line_end);
                 } else if (opts.vimgrep) {
                     for (; print_context.last_printed_match < cur_match; print_context.last_printed_match++) {
                         print_path(path, sep);
                         print_line_number(print_context.line, sep);
                         print_column_number(matches, print_context.last_printed_match, print_context.prev_line_offset, sep);
-                        print_line(buf, i, print_context.prev_line_offset);
+                        print_line(buf, print_context.prev_line_offset, line_end);
                     }
                 } else {
                     print_line_number(print_context.line, ':');
@@ -258,7 +259,7 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
                             print_context.printing_a_match = FALSE;
                             print_context.last_printed_match++;
                             printed_match = TRUE;
-                            if (opts.only_matching) {
+                            if (opts.only_matching && buf_len > 0) {
                                 fputc('\n', out_fd);
                             }
                         }
@@ -320,7 +321,7 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
             }
 
             /* File doesn't end with a newline. Print one so the output is pretty. */
-            if (i == buf_len && buf_len > 0 && buf[i - 1] != '\n') {
+            if (i == buf_len && (buf_len == 0 || buf[i - 1] != '\n')) {
                 fputc('\n', out_fd);
             }
         }
