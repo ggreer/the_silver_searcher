@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -473,9 +474,10 @@ int classify_path(const char *path, const struct dirent *d, int need_dev, ag_fil
     out->dev = AG_NODEV;
 
 #ifdef _WIN32
-    char full_path[MAX_PATH + 1] = { 0 };
-    sprintf(full_path, "%s\\%s", path, d->d_name);
+    char *full_path;
+    ag_asprintf(&full_path, "%s\\%s", path, d->d_name);
     DWORD attrs = GetFileAttributesA(full_path);
+    free(full_path);
     if (attrs == INVALID_FILE_ATTRIBUTES) {
         return -1;
     }
@@ -500,6 +502,10 @@ int classify_path(const char *path, const struct dirent *d, int need_dev, ag_fil
     ag_asprintf(&full_path, "%s/%s", path, d->d_name);
 
     int rc = opts.follow_symlinks ? stat(full_path, &s) : lstat(full_path, &s);
+    if (rc != 0 && opts.follow_symlinks && (errno == ENOENT || errno == ENOTDIR)) {
+        /* Broken symlink. */
+        rc = lstat(full_path, &s);
+    }
     free(full_path);
     if (rc != 0) {
         return -1;
