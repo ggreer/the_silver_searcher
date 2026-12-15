@@ -9,7 +9,9 @@
 #define DEFAULT_AFTER_LEN 2
 #define DEFAULT_BEFORE_LEN 2
 #define DEFAULT_CONTEXT_LEN 2
+#define DEFAULT_INLINE_CONTEXT_LEN 32
 #define DEFAULT_MAX_SEARCH_DEPTH 25
+#define LONG_LINE_THRESHOLD 1024
 enum case_behavior {
     CASE_DEFAULT, /* Changes to CASE_SMART at the end of option parsing */
     CASE_SENSITIVE,
@@ -46,6 +48,7 @@ typedef struct {
     int context;
     int follow_symlinks;
     int invert_match;
+    size_t left_context;
     int literal;
     int literal_starts_wordchar;
     int literal_ends_wordchar;
@@ -64,11 +67,12 @@ typedef struct {
     int print_path;
     int print_all_paths;
     int print_line_numbers;
-    int print_long_lines; /* TODO: support this in print.c */
+    int print_long_lines;
     int passthrough;
     pcre *re;
     pcre_extra *re_extra;
     int recurse_dirs;
+    size_t right_context;
     int search_all_files;
     int skip_vcs_ignores;
     int search_binary_files;

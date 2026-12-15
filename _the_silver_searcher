@@ -46,6 +46,7 @@ while _tags; do
     '--hidden[search hidden files (obeying .*ignore files)]' \
     {--ignore=,--ignore-dir=}'[ignore files/directories matching pattern]:regex' \
     '(-i --ignore-case)'{-i,--ignore-case}'[match case-insensitively]' \
+    '--left-context=[specify bytes before each match on long lines]:bytes [32]' \
     '(-l --files-with-matches)'{-l,--files-with-matches}"[output matching files' names only]" \
     '(-L --files-without-matches)'{-L,--files-without-matches}"[output non-matching files' names only]" \
     '(--max-count -m)'{--max-count=,-m+}'[stop after specified no of matches in each file]:max number of matches' \
@@ -53,7 +54,9 @@ while _tags; do
     '--nonumbers[suppress printing of line numbers]' \
     '(--only-matching -o)'{--only-matching,-o}'[show only matching part of line]' \
     '(-p --path-to-ignore)'{-p+,--path-to-ignore=}'[use specified .ignore file]:file:_files' \
-    '--print-long-lines[print matches on very long lines]' \
+    '--print-long-lines[print long matching lines in full]' \
+    '--no-print-long-lines[truncate long matching lines around matches]' \
+    '--right-context=[specify bytes after each match on long lines]:bytes [32]' \
     "--passthrough[when searching a stream, print all lines even if they don't match]" \
     '(-s --case-sensitive)'{-s,--case-sensitive}'[match case]' \
     '--silent[suppress all log messages, including errors]' \

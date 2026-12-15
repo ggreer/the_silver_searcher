@@ -145,6 +145,77 @@ void print_binary_file_matches(const char *path) {
     fprintf(out_fd, "Binary file %s matches.\n", path);
 }
 
+static void print_match_context(const char *buf, size_t line_start, size_t line_end, const match_t matches[], size_t matches_len) {
+    size_t offset = line_start;
+    size_t context_end = line_start;
+    size_t match_index = print_context.last_printed_match;
+    int found_match = FALSE;
+    int continuing_match = FALSE;
+
+    while (match_index < matches_len && matches[match_index].start < line_start && matches[match_index].end <= line_start) {
+        match_index++;
+    }
+
+    print_line_number(print_context.line, ':');
+    if (opts.column) {
+        if (match_index < matches_len && matches[match_index].start <= line_end) {
+            print_column_number(matches, match_index, line_start, ':');
+        } else {
+            fputs("0:", out_fd);
+        }
+    }
+
+    for (; match_index < matches_len && matches[match_index].start <= line_end; match_index++) {
+        size_t start = matches[match_index].start < offset ? offset : matches[match_index].start;
+        size_t end = matches[match_index].end > line_end ? line_end : matches[match_index].end;
+        if (end < start) {
+            continue;
+        }
+        found_match = TRUE;
+
+        size_t context_start = start - line_start > opts.left_context ? start - opts.left_context : line_start;
+        /* Keep whole UTF-8 characters at the edges of the context. */
+        while (context_start < start && (buf[context_start] & 0xc0) == 0x80) {
+            context_start++;
+        }
+
+        if (context_start > context_end) {
+            fwrite(buf + offset, 1, context_end - offset, out_fd);
+            fputs("...", out_fd);
+            offset = context_start;
+        }
+        fwrite(buf + offset, 1, start - offset, out_fd);
+        if (opts.color && start < end) {
+            fprintf(out_fd, "%s", opts.color_match);
+        }
+        fwrite(buf + start, 1, end - start, out_fd);
+        if (opts.color && start < end) {
+            fprintf(out_fd, "%s", color_reset);
+        }
+        offset = end;
+
+        context_end = line_end - end > opts.right_context ? end + opts.right_context : line_end;
+        while (context_end > end && context_end < line_end && (buf[context_end] & 0xc0) == 0x80) {
+            context_end--;
+        }
+
+        if (matches[match_index].end > line_end) {
+            continuing_match = TRUE;
+            break;
+        }
+    }
+
+    if (!found_match) {
+        context_end = line_end;
+    }
+    fwrite(buf + offset, 1, context_end - offset, out_fd);
+    if (context_end < line_end) {
+        fputs("...", out_fd);
+    }
+    print_context.last_printed_match = match_index;
+    print_context.printing_a_match = continuing_match;
+}
+
 void print_file_matches(const char *path, const char *buf, const size_t buf_len, const match_t matches[], const size_t matches_len) {
     size_t cur_match = 0;
     ssize_t lines_to_print = 0;
@@ -173,6 +244,11 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
     }
 
     for (i = 0; i <= buf_len && (cur_match < matches_len || print_context.lines_since_last_match <= opts.after); i++) {
+        /* Finish a match before checking for another that starts at this offset. */
+        if (cur_match < matches_len && i == matches[cur_match].end && matches[cur_match].start < i) {
+            cur_match++;
+            print_context.in_a_match = FALSE;
+        }
         if (cur_match < matches_len && i == matches[cur_match].start) {
             print_context.in_a_match = TRUE;
             /* We found the start of a match */
@@ -202,12 +278,11 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
                 }
             }
             print_context.lines_since_last_match = 0;
-        }
-
-        if (cur_match < matches_len && i == matches[cur_match].end) {
-            /* We found the end of a match. */
-            cur_match++;
-            print_context.in_a_match = FALSE;
+            if (i == matches[cur_match].end) {
+                /* A zero-length match ends as soon as it starts. */
+                cur_match++;
+                print_context.in_a_match = FALSE;
+            }
         }
 
         /* We found the end of a line. */
@@ -239,6 +314,12 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
                         print_line_number(print_context.line, sep);
                         print_column_number(matches, print_context.last_printed_match, print_context.prev_line_offset, sep);
                         print_line(buf, print_context.prev_line_offset, line_end);
+                    }
+                } else if (!opts.print_long_lines && opts.width == 0 && !opts.only_matching && !opts.invert_match &&
+                           i - print_context.prev_line_offset > LONG_LINE_THRESHOLD) {
+                    print_match_context(buf, print_context.prev_line_offset, i, matches, matches_len);
+                    if (i < buf_len || opts.search_stream) {
+                        fputc('\n', out_fd);
                     }
                 } else {
                     print_line_number(print_context.line, ':');

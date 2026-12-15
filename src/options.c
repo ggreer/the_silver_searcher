@@ -70,7 +70,11 @@ Output Options:\n\
      --[no]numbers        Print line numbers. Default is to omit line numbers\n\
                           when searching streams\n\
   -o --only-matching      Prints only the matching part of the lines\n\
-     --print-long-lines   Print matches on very long lines (Default: >2k characters)\n\
+     --[no]print-long-lines\n\
+                          Print long match lines in full. By default, show only\n\
+                          matches and nearby context on lines over 1024 bytes\n\
+     --left-context NUM   Set left context on long lines (Default: 32 bytes)\n\
+     --right-context NUM  Set right context on long lines (Default: 32 bytes)\n\
      --passthrough        When searching a stream, print all lines even if they\n\
                           don't match\n\
      --silent             Suppress all log messages, including errors\n\
@@ -164,6 +168,8 @@ void init_options(void) {
 #endif
     opts.multiline = TRUE;
     opts.width = 0;
+    opts.left_context = DEFAULT_INLINE_CONTEXT_LEN;
+    opts.right_context = DEFAULT_INLINE_CONTEXT_LEN;
     opts.path_sep = '\n';
     opts.print_break = TRUE;
     opts.print_path = PATH_PRINT_DEFAULT;
@@ -204,6 +210,16 @@ void cleanup_options(void) {
     if (opts.file_search_regex_extra) {
         pcre_free(opts.file_search_regex_extra);
     }
+}
+
+static size_t parse_inline_context(const char *arg, const char *option) {
+    char *end;
+    errno = 0;
+    unsigned long long length = strtoull(arg, &end, 10);
+    if (*arg < '0' || *arg > '9' || *end != '\0' || errno == ERANGE || length > SIZE_MAX) {
+        die("Invalid %s: %s", option, arg);
+    }
+    return length;
 }
 
 void parse_options(int argc, char **argv, char **base_paths[], char **paths[]) {
@@ -272,6 +288,7 @@ void parse_options(int argc, char **argv, char **base_paths[], char **paths[]) {
         { "ignore-case", no_argument, NULL, 'i' },
         { "ignore-dir", required_argument, NULL, 0 },
         { "invert-match", no_argument, NULL, 'v' },
+        { "left-context", required_argument, NULL, 0 },
         /* deprecated for --numbers. Remove eventually. */
         { "line-numbers", no_argument, &opts.print_line_numbers, 2 },
         { "list-file-types", no_argument, &list_file_types, 1 },
@@ -303,6 +320,8 @@ void parse_options(int argc, char **argv, char **base_paths[], char **paths[]) {
         { "nonumbers", no_argument, &opts.print_line_numbers, FALSE },
         { "no-pager", no_argument, NULL, 0 },
         { "nopager", no_argument, NULL, 0 },
+        { "no-print-long-lines", no_argument, &opts.print_long_lines, 0 },
+        { "noprint-long-lines", no_argument, &opts.print_long_lines, 0 },
         { "no-recurse", no_argument, NULL, 'n' },
         { "norecurse", no_argument, NULL, 'n' },
         { "null", no_argument, NULL, '0' },
@@ -318,6 +337,7 @@ void parse_options(int argc, char **argv, char **base_paths[], char **paths[]) {
         { "print-all-files", no_argument, NULL, 0 },
         { "print-long-lines", no_argument, &opts.print_long_lines, 1 },
         { "recurse", no_argument, NULL, 'r' },
+        { "right-context", required_argument, NULL, 0 },
         { "search-binary", no_argument, &opts.search_binary_files, 1 },
         { "search-files", no_argument, &opts.search_stream, 0 },
         { "search-zip", no_argument, &opts.search_zip_files, 1 },
@@ -538,6 +558,12 @@ void parse_options(int argc, char **argv, char **base_paths[], char **paths[]) {
                     break;
                 } else if (strcmp(longopts[opt_index].name, "ignore") == 0) {
                     add_ignore_pattern(root_ignores, optarg);
+                    break;
+                } else if (strcmp(longopts[opt_index].name, "left-context") == 0) {
+                    opts.left_context = parse_inline_context(optarg, "left context");
+                    break;
+                } else if (strcmp(longopts[opt_index].name, "right-context") == 0) {
+                    opts.right_context = parse_inline_context(optarg, "right context");
                     break;
                 } else if (strcmp(longopts[opt_index].name, "no-filename") == 0 ||
                            strcmp(longopts[opt_index].name, "nofilename") == 0) {

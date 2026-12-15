@@ -42,12 +42,14 @@ _ag() {
     --ignore-case
     --ignore-dir
     --invert-match
+    --left-context
     --line-numbers
     --list-file-types
     --literal
     --match
     --max-count
     --no-numbers
+    --no-print-long-lines
     --no-recurse
     --noaffinity
     --nobreak
@@ -71,6 +73,7 @@ _ag() {
     --print-long-lines
     --print0
     --recurse
+    --right-context
     --search-binary
     --search-files
     --search-zip
@@ -113,7 +116,7 @@ _ag() {
               COMPREPLY=( $(compgen -c -- "${cur}") )
               return 0;;
     --ackmate-dir-filter|--after|--before|--color-*|--context|--depth\
-    |--file-search-regex|--ignore|--max-count|--workers)
+    |--file-search-regex|--ignore|--left-context|--max-count|--right-context|--workers)
               return 0;;
   esac
 

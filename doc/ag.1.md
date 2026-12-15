@@ -142,8 +142,20 @@ Recursively search for PATTERN in PATH. Like grep or ack, but faster.
     `echo "foo\nbar\nbaz" | parallel "ag {} ."` will run 3 instances of ag,
     searching the current directory for "foo", "bar", and "baz".
 
-  * `--print-long-lines`:
-    Print matches on very long lines (> 2k characters by default).
+  * `--[no]print-long-lines`:
+    Use `--print-long-lines` to print long matching lines in full. By default,
+    regular output shows matches and their surrounding context on lines over
+    1024 bytes. An ellipsis marks each omitted portion of the line. Use
+    `--no-print-long-lines` to restore this behavior. `--width`
+    takes precedence.
+
+  * `--left-context NUM`:
+    Show up to NUM bytes before each match on a long line.
+    Default is 32. 0 omits left context.
+
+  * `--right-context NUM`:
+    Show up to NUM bytes after each match on a long line.
+    Default is 32. 0 omits right context.
 
   * `--passthrough --passthru`:
     When searching a stream, print all lines even if they don't match.
