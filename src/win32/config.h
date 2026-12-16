@@ -1,2 +1,3 @@
 #define HAVE_LZMA_H
 #define HAVE_PTHREAD_H
+#define PCRE2_CODE_UNIT_WIDTH 8

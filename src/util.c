@@ -314,20 +314,49 @@ void realloc_matches(match_t **matches, size_t *matches_size, size_t matches_len
     *matches = ag_realloc(*matches, *matches_size * sizeof(match_t));
 }
 
-void compile_study(pcre **re, pcre_extra **re_extra, char *q, const int pcre_opts, const int study_opts) {
-    const char *pcre_err = NULL;
-    int pcre_err_offset = 0;
+pcre2_code *compile_regex(const char *pattern, uint32_t flags) {
+    PCRE2_SIZE error_offset;
+    int error_code;
+    pcre2_code *regex = pcre2_compile((PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED, flags, &error_code, &error_offset, NULL);
+    if (regex == NULL) {
+        PCRE2_UCHAR error_message[256];
+        int rc = pcre2_get_error_message(error_code, error_message, sizeof(error_message));
+        die("Bad regex! pcre2_compile() failed at position %zu: %s\nIf you meant to search for a literal string, run ag with -Q",
+            error_offset,
+            rc >= 0 ? (const char *)error_message : "unknown PCRE2 error");
+    }
 
-    *re = pcre_compile(q, pcre_opts, &pcre_err, &pcre_err_offset, NULL);
-    if (*re == NULL) {
-        die("Bad regex! pcre_compile() failed at position %i: %s\nIf you meant to search for a literal string, run ag with -Q",
-            pcre_err_offset,
-            pcre_err);
+    uint32_t has_jit = 0;
+    pcre2_config(PCRE2_CONFIG_JIT, &has_jit);
+    if (has_jit) {
+        int jit_rc = pcre2_jit_compile(regex, PCRE2_JIT_COMPLETE);
+        if (jit_rc != 0) {
+            log_debug("pcre2_jit_compile() failed: %d. Falling back to non-JIT.", jit_rc);
+        }
     }
-    *re_extra = pcre_study(*re, study_opts, &pcre_err);
-    if (*re_extra == NULL) {
-        log_debug("pcre_study returned nothing useful. Error: %s", pcre_err);
+    return regex;
+}
+
+void log_regex_match_error(int error_code, const char *path) {
+    PCRE2_UCHAR error_message[256];
+    int rc = pcre2_get_error_message(error_code, error_message, sizeof(error_message));
+    log_err("%s: pcre2_match() failed (%d): %s", path[0] ? path : "stdin", error_code,
+            rc >= 0 ? (const char *)error_message : "unknown PCRE2 error");
+}
+
+int regex_matches(const pcre2_code *regex, const char *subject) {
+    pcre2_match_data *match_data = pcre2_match_data_create(1, NULL);
+    if (match_data == NULL) {
+        log_regex_match_error(PCRE2_ERROR_NOMEMORY, subject);
+        return 0;
     }
+
+    int rc = pcre2_match(regex, (PCRE2_SPTR)subject, strlen(subject), 0, 0, match_data, NULL);
+    pcre2_match_data_free(match_data);
+    if (rc < 0 && rc != PCRE2_ERROR_NOMATCH) {
+        log_regex_match_error(rc, subject);
+    }
+    return rc >= 0;
 }
 
 /* This function is very hot. It's called on every file. */

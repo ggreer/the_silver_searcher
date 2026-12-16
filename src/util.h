@@ -2,7 +2,6 @@
 #define UTIL_H
 
 #include <dirent.h>
-#include <pcre.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -92,7 +91,9 @@ const char *hash_strnstr(const char *s, const char *find, const size_t s_len, co
 
 size_t invert_matches(const char *buf, const size_t buf_len, match_t matches[], size_t matches_len);
 void realloc_matches(match_t **matches, size_t *matches_size, size_t matches_len);
-void compile_study(pcre **re, pcre_extra **re_extra, char *q, const int pcre_opts, const int study_opts);
+pcre2_code *compile_regex(const char *pattern, uint32_t flags);
+int regex_matches(const pcre2_code *regex, const char *subject);
+void log_regex_match_error(int error_code, const char *path);
 
 int is_binary(const void *buf, const size_t buf_len);
 int is_regex(const char *query);

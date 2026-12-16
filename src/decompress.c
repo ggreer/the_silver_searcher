@@ -217,7 +217,7 @@ void *decompress(const ag_compression_type zip_type, const void *buf, const int 
 
 
 /* This function is very hot. It's called on every file. */
-ag_compression_type is_zipped(const void *buf, const int buf_len) {
+ag_compression_type is_zipped(const void *buf, size_t buf_len) {
     /* Zip magic numbers
      * compressed file: { 0x1F, 0x9B }
      * http://en.wikipedia.org/wiki/Compress

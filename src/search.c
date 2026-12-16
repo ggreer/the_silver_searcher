@@ -112,66 +112,67 @@ ssize_t search_buf(const char *buf, const size_t buf_len,
             }
         }
     } else {
-        int offset_vector[3];
-        if (opts.multiline) {
-            while (buf_offset < buf_len &&
-                   (pcre_exec(opts.re, opts.re_extra, buf, buf_len, buf_offset, 0, offset_vector, 3)) >= 0) {
-                log_debug("Regex match found. File %s, offset %i bytes.", dir_full_path, offset_vector[0]);
-                buf_offset = offset_vector[1];
-                if (offset_vector[0] == offset_vector[1]) {
-                    ++buf_offset;
-                    log_debug("Regex match is of length zero. Advancing offset one byte.");
+        pcre2_match_data *match_data = pcre2_match_data_create(1, NULL);
+        if (match_data == NULL) {
+            log_regex_match_error(PCRE2_ERROR_NOMEMORY, dir_full_path);
+            free(matches);
+            return -1;
+        }
+
+        uint32_t regex_options = 0;
+        pcre2_pattern_info(opts.re, PCRE2_INFO_ALLOPTIONS, &regex_options);
+        const PCRE2_SIZE *offsets = pcre2_get_ovector_pointer(match_data);
+        int rc = PCRE2_ERROR_NOMATCH;
+
+        while (buf_offset < buf_len) {
+            const char *subject = buf + buf_offset;
+            size_t subject_len = opts.multiline ? buf_len - buf_offset : (size_t)buf_getline(&subject, buf, buf_len, buf_offset);
+            size_t start_offset = 0;
+
+            while (start_offset < subject_len) {
+                rc = pcre2_match(opts.re, (PCRE2_SPTR)subject, subject_len, start_offset, 0, match_data, NULL);
+                if (rc < 0) {
+                    break;
                 }
 
                 realloc_matches(&matches, &matches_size, matches_len + matches_spare);
-
-                matches[matches_len].start = offset_vector[0];
-                matches[matches_len].end = offset_vector[1];
+                matches[matches_len].start = buf_offset + offsets[0];
+                matches[matches_len].end = buf_offset + offsets[1];
+                log_debug("Regex match found. File %s, offset %zu bytes.", dir_full_path, matches[matches_len].start);
                 matches_len++;
 
                 if (opts.max_matches_per_file > 0 && matches_len >= opts.max_matches_per_file) {
                     log_err("Too many matches in %s. Skipping the rest of this file.", dir_full_path);
-                    break;
+                    goto regex_done;
+                }
+
+                start_offset = offsets[1];
+                if (offsets[0] == offsets[1]) {
+                    start_offset++;
+                    if (regex_options & PCRE2_UTF) {
+                        while (start_offset < subject_len && (subject[start_offset] & 0xc0) == 0x80) {
+                            start_offset++;
+                        }
+                    }
                 }
             }
-        } else {
-            while (buf_offset < buf_len) {
-                const char *line;
-                size_t line_len = buf_getline(&line, buf, buf_len, buf_offset);
-                if (!line) {
-                    break;
-                }
-                size_t line_offset = 0;
-                while (line_offset < line_len) {
-                    int rv = pcre_exec(opts.re, opts.re_extra, line, line_len, line_offset, 0, offset_vector, 3);
-                    if (rv < 0) {
-                        break;
-                    }
-                    size_t line_to_buf = buf_offset + line_offset;
-                    log_debug("Regex match found. File %s, offset %i bytes.", dir_full_path, offset_vector[0]);
-                    line_offset = offset_vector[1];
-                    if (offset_vector[0] == offset_vector[1]) {
-                        ++line_offset;
-                        log_debug("Regex match is of length zero. Advancing offset one byte.");
-                    }
-
-                    realloc_matches(&matches, &matches_size, matches_len + matches_spare);
-
-                    matches[matches_len].start = offset_vector[0] + line_to_buf;
-                    matches[matches_len].end = offset_vector[1] + line_to_buf;
-                    matches_len++;
-
-                    if (opts.max_matches_per_file > 0 && matches_len >= opts.max_matches_per_file) {
-                        log_err("Too many matches in %s. Skipping the rest of this file.", dir_full_path);
-                        goto multiline_done;
-                    }
-                }
-                buf_offset += line_len + 1;
+            if (rc < 0 && rc != PCRE2_ERROR_NOMATCH) {
+                break;
+            }
+            buf_offset += subject_len;
+            if (buf_offset < buf_len) {
+                buf_offset++; /* Skip the newline in line-by-line mode. */
             }
         }
-    }
 
-multiline_done:
+    regex_done:
+        pcre2_match_data_free(match_data);
+        if (rc < 0 && rc != PCRE2_ERROR_NOMATCH) {
+            log_regex_match_error(rc, dir_full_path);
+            free(matches);
+            return -1;
+        }
+    }
 
     if (opts.invert_match) {
         matches_len = invert_matches(buf, buf_len, matches, matches_len);
@@ -260,7 +261,7 @@ ssize_t search_stream(FILE *stream, const char *path) {
 
 void search_file(const char *file_full_path) {
     int fd = -1;
-    off_t f_len = 0;
+    size_t f_len = 0;
     char *buf = NULL;
     struct stat statbuf;
     int rv = 0;
@@ -319,6 +320,11 @@ void search_file(const char *file_full_path) {
         goto cleanup;
     }
 
+    if (statbuf.st_size > SSIZE_MAX) {
+        log_err("Skipping %s: File is too large for this platform (%jd bytes, max %ju bytes).",
+                file_full_path, statbuf.st_size, SSIZE_MAX);
+        goto cleanup;
+    }
     f_len = statbuf.st_size;
 
     if (f_len == 0) {
@@ -330,18 +336,14 @@ void search_file(const char *file_full_path) {
         goto cleanup;
     }
 
-    if (!opts.literal && f_len > INT_MAX) {
-        log_err("Skipping %s: pcre_exec() can't handle files larger than %i bytes.", file_full_path, INT_MAX);
-        goto cleanup;
-    }
-
 #ifdef _WIN32
     {
         HANDLE hmmap = CreateFileMapping(
-            (HANDLE)_get_osfhandle(fd), 0, PAGE_READONLY, 0, f_len, NULL);
-        buf = (char *)MapViewOfFile(hmmap, FILE_SHARE_READ, 0, 0, f_len);
-        if (hmmap != NULL)
+            (HANDLE)_get_osfhandle(fd), 0, PAGE_READONLY, 0, 0, NULL);
+        if (hmmap != NULL) {
+            buf = (char *)MapViewOfFile(hmmap, FILE_MAP_READ, 0, 0, f_len);
             CloseHandle(hmmap);
+        }
     }
     if (buf == NULL) {
         FormatMessageA(
@@ -369,22 +371,24 @@ void search_file(const char *file_full_path) {
     } else {
         buf = ag_malloc(f_len);
 
-        ssize_t bytes_read = 0;
-
-        if (!opts.search_binary_files) {
-            bytes_read += read(fd, buf, ag_min(f_len, 512));
-            // Optimization: If skipping binary files, don't read the whole buffer before checking if binary or not.
-            if (is_binary(buf, f_len)) {
+        size_t bytes_read = 0;
+        size_t sample_len = opts.search_binary_files ? 0 : ag_min(f_len, 512);
+        while (bytes_read < f_len) {
+            size_t end = bytes_read < sample_len ? sample_len : f_len;
+            ssize_t count = read(fd, buf + bytes_read, end - bytes_read);
+            if (count < 0 && errno == EINTR) {
+                continue;
+            }
+            if (count <= 0) {
+                log_err("Skipping %s: Error reading file: %s", file_full_path,
+                        count < 0 ? strerror(errno) : "unexpected end of file");
+                goto cleanup;
+            }
+            bytes_read += count;
+            if (bytes_read == sample_len && is_binary(buf, sample_len)) {
                 log_debug("File %s is binary. Skipping...", file_full_path);
                 goto cleanup;
             }
-        }
-
-        while (bytes_read < f_len) {
-            bytes_read += read(fd, buf + bytes_read, f_len);
-        }
-        if (bytes_read != f_len) {
-            die("File %s read(): expected to read %u bytes but read %u", file_full_path, f_len, bytes_read);
         }
     }
 #endif
@@ -398,7 +402,11 @@ void search_file(const char *file_full_path) {
             matches_count = search_stream(fp, file_full_path);
             fclose(fp);
 #else
-            int _buf_len = (int)f_len;
+            if (f_len > INT_MAX) {
+                log_err("Skipping %s: Compressed file is too large for the decompressor.", file_full_path);
+                goto cleanup;
+            }
+            int _buf_len;
             char *_buf = decompress(zip_type, buf, f_len, file_full_path, &_buf_len);
             if (_buf == NULL || _buf_len == 0) {
                 log_err("Cannot decompress zipped file %s", file_full_path);
@@ -596,8 +604,6 @@ void search_dir(ignores *ig, const char *base_path, const char *path, const int 
         goto search_dir_cleanup;
     }
 
-    int offset_vector[3];
-    int rc = 0;
     work_queue_t *queue_item;
 
     for (i = 0; i < results; i++) {
@@ -626,9 +632,7 @@ void search_dir(ignores *ig, const char *base_path, const char *path, const int 
 
         if (!fclass.is_dir) {
             if (opts.file_search_regex) {
-                rc = pcre_exec(opts.file_search_regex, NULL, dir_full_path, strlen(dir_full_path),
-                               0, 0, offset_vector, 3);
-                if (rc < 0) { /* no match */
+                if (!regex_matches(opts.file_search_regex, dir_full_path)) {
                     log_debug("Skipping %s due to file_search_regex.", dir_full_path);
                     goto cleanup;
                 } else if (opts.match_files) {

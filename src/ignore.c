@@ -197,14 +197,6 @@ void load_ignore_patterns(ignores *ig, const char *path) {
     fclose(fp);
 }
 
-static int ackmate_dir_match(const char *dir_name) {
-    if (opts.ackmate_dir_filter == NULL) {
-        return 0;
-    }
-    /* we just care about the match, not where the matches are */
-    return pcre_exec(opts.ackmate_dir_filter, NULL, dir_name, strlen(dir_name), 0, 0, NULL, 0);
-}
-
 /* This is the hottest code in Ag. 10-15% of all execution time is spent here */
 static int path_ignore_search(const ignores *ig, const char *path, const char *filename) {
     char *temp;
@@ -283,7 +275,7 @@ static int path_ignore_search(const ignores *ig, const char *path, const char *f
         log_debug("pattern %s doesn't match file %s", ig->regexes[i], filename);
     }
 
-    int rv = ackmate_dir_match(temp);
+    int rv = opts.ackmate_dir_filter != NULL && regex_matches(opts.ackmate_dir_filter, temp);
     free(temp);
     return rv;
 }
