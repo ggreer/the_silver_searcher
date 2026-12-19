@@ -207,11 +207,10 @@ static size_t parse_inline_context(const char *arg, const char *option) {
     return length;
 }
 
-void parse_options(int argc, char **argv, char **base_paths[], char **paths[]) {
+void parse_options(int argc, char **argv, char **paths[]) {
     int ch;
     size_t i;
     int path_len = 0;
-    int base_path_len = 0;
     int useless = 0;
     int group = 1;
     int help = 0;
@@ -814,14 +813,9 @@ void parse_options(int argc, char **argv, char **base_paths[], char **paths[]) {
     }
 
     char *path = NULL;
-    char *base_path = NULL;
-#ifdef PATH_MAX
-    char *tmp = NULL;
-#endif
     opts.paths_len = argc;
     if (argc > 0) {
         *paths = ag_calloc(sizeof(char *), argc + 1);
-        *base_paths = ag_calloc(sizeof(char *), argc + 1);
         for (i = 0; i < (size_t)argc; i++) {
             path = ag_strdup(argv[i]);
             path_len = strlen(path);
@@ -830,40 +824,16 @@ void parse_options(int argc, char **argv, char **base_paths[], char **paths[]) {
                 path[path_len - 1] = '\0';
             }
             (*paths)[i] = path;
-#ifdef PATH_MAX
-            tmp = ag_malloc(PATH_MAX);
-            base_path = realpath(path, tmp);
-#else
-            base_path = realpath(path, NULL);
-#endif
-            if (base_path) {
-                base_path_len = strlen(base_path);
-                /* add trailing slash */
-                if (base_path_len > 1 && base_path[base_path_len - 1] != '/') {
-                    base_path = ag_realloc(base_path, base_path_len + 2);
-                    base_path[base_path_len] = '/';
-                    base_path[base_path_len + 1] = '\0';
-                }
-            }
-            (*base_paths)[i] = base_path;
         }
         /* Make sure we search these paths instead of stdin. */
         opts.search_stream = 0;
     } else {
         path = ag_strdup(".");
         *paths = ag_malloc(sizeof(char *) * 2);
-        *base_paths = ag_malloc(sizeof(char *) * 2);
         (*paths)[0] = path;
-#ifdef PATH_MAX
-        tmp = ag_malloc(PATH_MAX);
-        (*base_paths)[0] = realpath(path, tmp);
-#else
-        (*base_paths)[0] = realpath(path, NULL);
-#endif
         i = 1;
     }
     (*paths)[i] = NULL;
-    (*base_paths)[i] = NULL;
 
 #ifdef _WIN32
     windows_use_ansi(opts.color_win_ansi);

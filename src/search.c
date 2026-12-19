@@ -567,7 +567,7 @@ void search_dir(ignores *ig, const char *base_path, const char *path, const int 
     }
 
     /* path_start is the part of path that isn't in base_path
-     * base_path will have a trailing '/' because we put it there in parse_options
+     * base_path is the path being searched, exactly as it was passed to ag
      */
     base_path_len = base_path ? strlen(base_path) : 0;
     for (i = 0; ((size_t)i < base_path_len) && (path[i]) && (base_path[i] == path[i]); i++) {
