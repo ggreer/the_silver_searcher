@@ -33,7 +33,6 @@ typedef struct {
 } worker_t;
 
 int main(int argc, char **argv) {
-    char **base_paths = NULL;
     char **paths = NULL;
     int i;
     uint32_t pcre_opts = PCRE2_MULTILINE;
@@ -54,7 +53,7 @@ int main(int argc, char **argv) {
     root_ignores = init_ignore(NULL, "", 0);
     out_fd = stdout;
 
-    parse_options(argc, argv, &base_paths, &paths);
+    parse_options(argc, argv, &paths);
     int version_size = pcre2_config(PCRE2_CONFIG_VERSION, NULL);
     if (version_size > 0) {
         char *version = ag_malloc(version_size);
@@ -191,7 +190,7 @@ int main(int argc, char **argv) {
                 log_err("Failed to get device information for path %s. Skipping...", paths[i]);
             }
 #endif
-            search_dir(ig, base_paths[i], paths[i], 0, s.st_dev);
+            search_dir(ig, paths[i], paths[i], 0, s.st_dev);
             cleanup_ignore(ig);
         }
         pthread_mutex_lock(&work_queue_mtx);
@@ -226,9 +225,7 @@ int main(int argc, char **argv) {
     free(workers);
     for (i = 0; paths[i] != NULL; i++) {
         free(paths[i]);
-        free(base_paths[i]);
     }
-    free(base_paths);
     free(paths);
     if (find_skip_lookup) {
         free(find_skip_lookup);
