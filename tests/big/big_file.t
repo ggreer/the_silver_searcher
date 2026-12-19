@@ -26,3 +26,6 @@ Search the same file with a regular expression:
   201326592:hello6442450944
   234881024:hello7516192768
   268435456:hello
+
+Cleanup:
+ $ rm -f $TESTDIR/big_file.txt
