@@ -103,7 +103,7 @@ void usage(void);
 void print_version(void);
 
 void init_options(void);
-void parse_options(int argc, char **argv, char **base_paths[], char **paths[]);
+void parse_options(int argc, char **argv, char **paths[]);
 void cleanup_options(void);
 
 #endif
