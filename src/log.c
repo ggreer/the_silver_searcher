@@ -67,10 +67,3 @@ void vplog(const unsigned int level, const char *fmt, va_list args) {
     fprintf(stream, "\n");
     pthread_mutex_unlock(&print_mtx);
 }
-
-void plog(const unsigned int level, const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    vplog(level, fmt, args);
-    va_end(args);
-}
