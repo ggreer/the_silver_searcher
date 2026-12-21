@@ -292,7 +292,7 @@ void search_file(const char *file_full_path) {
 
     // handling only regular files and FIFOs
     if (!S_ISREG(statbuf.st_mode) && !S_ISFIFO(statbuf.st_mode)) {
-        log_err("Skipping %s: Mode %u is not a file.", file_full_path, statbuf.st_mode);
+        log_debug("Skipping %s: Mode %u is not a file.", file_full_path, statbuf.st_mode);
         goto cleanup;
     }
 

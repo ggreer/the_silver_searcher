@@ -18,20 +18,6 @@ void log_debug(const char *fmt, ...) {
     va_end(args);
 }
 
-void log_msg(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    vplog(LOG_LEVEL_MSG, fmt, args);
-    va_end(args);
-}
-
-void log_warn(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    vplog(LOG_LEVEL_WARN, fmt, args);
-    va_end(args);
-}
-
 void log_err(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
