@@ -31,6 +31,7 @@ __thread struct print_context {
     size_t last_printed_match;
     int in_a_match;
     int printing_a_match;
+    int header_printed;
 } print_context;
 
 void print_init_context(void) {
@@ -47,6 +48,7 @@ void print_init_context(void) {
     print_context.last_printed_match = 0;
     print_context.in_a_match = FALSE;
     print_context.printing_a_match = FALSE;
+    print_context.header_printed = 0;
 }
 
 void print_cleanup_context(void) {
@@ -216,7 +218,7 @@ static void print_match_context(const char *buf, size_t line_start, size_t line_
     print_context.printing_a_match = continuing_match;
 }
 
-void print_file_matches(const char *path, const char *buf, const size_t buf_len, const match_t matches[], const size_t matches_len) {
+void print_file_matches(const char *path, const char *buf, const size_t buf_len, const match_t matches[], const size_t matches_len, int line_by_line) {
     size_t cur_match = 0;
     ssize_t lines_to_print = 0;
     char sep = '-';
@@ -227,7 +229,16 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
         sep = ':';
     }
 
-    print_file_separator();
+    if (line_by_line) {
+        /* line_by_line means this was called by search_stream(), so buf contains just one line of whatever we're searching.
+         * Keep state in print_context so we can print correct line numbers & highlighting.
+         * search_stream() modifies print_context before calling this function. */
+        print_context.prev_line_offset = 0;
+        print_context.line_preceding_current_match_offset = 0;
+        print_context.last_printed_match = 0;
+        print_context.in_a_match = FALSE;
+        print_context.printing_a_match = FALSE;
+    }
 
     if (opts.print_path == PATH_PRINT_DEFAULT) {
         opts.print_path = PATH_PRINT_TOP;
@@ -235,12 +246,16 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
         opts.print_path = PATH_PRINT_EACH_LINE;
     }
 
-    if (opts.print_path == PATH_PRINT_TOP) {
-        if (opts.print_count) {
-            print_path_count(path, opts.path_sep, matches_len);
-        } else {
-            print_path(path, opts.path_sep);
+    if (!line_by_line || !print_context.header_printed) {
+        print_file_separator();
+        if (opts.print_path == PATH_PRINT_TOP) {
+            if (opts.print_count) {
+                print_path_count(path, opts.path_sep, matches_len);
+            } else {
+                print_path(path, opts.path_sep);
+            }
         }
+        print_context.header_printed = 1;
     }
 
     for (i = 0; i <= buf_len && (cur_match < matches_len || print_context.lines_since_last_match <= opts.after); i++) {
@@ -388,7 +403,12 @@ void print_file_matches(const char *path, const char *buf, const size_t buf_len,
                 }
             }
 
-            if (opts.search_stream) {
+            if (line_by_line) {
+                /* One line printed; search_stream() owns trailing
+                 * context and the line counter. */
+                if (buf_len > 0 && buf[buf_len - 1] != '\n' && !opts.only_matching) {
+                    fputc('\n', out_fd);
+                }
                 print_context.last_printed_match = 0;
                 break;
             }

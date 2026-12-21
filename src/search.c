@@ -15,8 +15,12 @@ pthread_mutex_t work_queue_mtx = PTHREAD_MUTEX_INITIALIZER;
 
 symdir_t *symhash = NULL;
 
+static int filename_only_output(void) {
+    return opts.print_filename_only || opts.print_nonmatching_files || opts.print_all_paths;
+}
+
 /* Returns number of matches or -1 if skipped. */
-ssize_t search_buf(const char *buf, const size_t buf_len, const char *dir_full_path, int binary) {
+ssize_t search_buf(const char *buf, const size_t buf_len, const char *dir_full_path, int binary, int line_by_line) {
     /* binary: 1 = yes, 0 = no, -1 = unknown, call is_binary() */
     size_t buf_offset = 0;
 
@@ -190,7 +194,8 @@ ssize_t search_buf(const char *buf, const size_t buf_len, const char *dir_full_p
         pthread_mutex_unlock(&stats_mtx);
     }
 
-    if (!opts.print_nonmatching_files && (matches_len > 0 || opts.print_all_paths)) {
+    int defer_print = line_by_line && !opts.search_stream && filename_only_output();
+    if (!defer_print && !opts.print_nonmatching_files && (matches_len > 0 || opts.print_all_paths)) {
         if (binary == -1 && !opts.print_filename_only) {
             binary = is_binary((const void *)buf, buf_len);
         }
@@ -204,18 +209,18 @@ ssize_t search_buf(const char *buf, const size_t buf_len, const char *dir_full_p
         } else if (binary) {
             print_binary_file_matches(dir_full_path);
         } else {
-            print_file_matches(dir_full_path, buf, buf_len, matches, matches_len);
+            print_file_matches(dir_full_path, buf, buf_len, matches, matches_len, line_by_line);
         }
         pthread_mutex_unlock(&print_mtx);
         opts.match_found = 1;
-    } else if (opts.search_stream && opts.passthrough) {
+    } else if (!defer_print && opts.search_stream && opts.passthrough) {
         fprintf(out_fd, "%s", buf);
-    } else {
+    } else if (!defer_print) {
         log_debug("No match in %s", dir_full_path);
     }
 
-    if (matches_len == 0 && opts.search_stream) {
-        print_context_append(buf, buf_len - 1);
+    if (matches_len == 0 && line_by_line) {
+        print_context_append(buf, buf_len - (buf_len > 0 && buf[buf_len - 1] == '\n' ? 1 : 0));
     }
 
     if (matches_size > 0) {
@@ -240,7 +245,7 @@ ssize_t search_stream(FILE *stream, const char *path) {
     for (i = 1; (line_len = getline(&line, &line_cap, stream)) > 0; i++) {
         ssize_t result;
         opts.stream_line_num = i;
-        result = search_buf(line, line_len, path, 0);
+        result = search_buf(line, line_len, path, 0, 1);
         if (result > 0) {
             if (matches_count == -1) {
                 matches_count = 0;
@@ -253,6 +258,30 @@ ssize_t search_stream(FILE *stream, const char *path) {
             line_len--;
         }
         print_trailing_context(path, line, line_len);
+    }
+
+    if (matches_count > 0) {
+        opts.match_found = 1;
+    }
+
+    /* Filename-only modes were deferred by search_buf(); print once. */
+    if (!opts.search_stream && filename_only_output()) {
+        pthread_mutex_lock(&print_mtx);
+        if (opts.print_filename_only && matches_count > 0) {
+            if (opts.print_count) {
+                print_path_count(path, opts.path_sep, (size_t)matches_count);
+            } else {
+                print_path(path, opts.path_sep);
+            }
+            opts.match_found = 1;
+        } else if (opts.print_all_paths) {
+            print_path(path, opts.path_sep);
+            opts.match_found = 1;
+        } else if (opts.print_nonmatching_files && matches_count == 0) {
+            print_path(path, opts.path_sep);
+            opts.match_found = 1;
+        }
+        pthread_mutex_unlock(&print_mtx);
     }
 
     free(line);
@@ -315,7 +344,7 @@ void search_file(const char *file_full_path) {
 
     if (f_len == 0) {
         if (opts.query[0] == '.' && opts.query_len == 1 && !opts.literal && opts.search_all_files) {
-            matches_count = search_buf("", f_len, file_full_path, -1);
+            matches_count = search_buf("", f_len, file_full_path, -1, 0);
         } else {
             log_debug("Skipping %s: file is empty.", file_full_path);
         }
@@ -371,7 +400,8 @@ void search_file(const char *file_full_path) {
                 goto cleanup;
             }
             bytes_read += count;
-            if (bytes_read == sample_len && is_binary(buf, sample_len)) {
+            if (bytes_read == sample_len && is_binary(buf, sample_len) &&
+                (!opts.search_zip_files || is_zipped(buf, sample_len) == AG_NO_COMPRESSION)) {
                 log_debug("File %s is binary. Skipping...", file_full_path);
                 goto cleanup;
             }
@@ -389,7 +419,15 @@ void search_file(const char *file_full_path) {
         if (zip_type != AG_NO_COMPRESSION) {
 #if HAVE_FOPENCOOKIE
             log_debug("%s is a compressed file. stream searching", file_full_path);
+            if (lseek(fd, 0, SEEK_SET) == (off_t)-1) {
+                log_err("Skipping %s: Error rewinding file: %s", file_full_path, strerror(errno));
+                goto cleanup;
+            }
             fp = decompress_open(fd, "r", zip_type);
+            if (fp == NULL) {
+                log_err("Skipping %s: Unsupported or unreadable compression type.", file_full_path);
+                goto cleanup;
+            }
             matches_count = search_stream(fp, file_full_path);
             fclose(fp);
 #else
@@ -403,14 +441,14 @@ void search_file(const char *file_full_path) {
                 log_err("Cannot decompress zipped file %s", file_full_path);
                 goto cleanup;
             }
-            matches_count = search_buf(_buf, _buf_len, file_full_path, -1);
+            matches_count = search_buf(_buf, _buf_len, file_full_path, -1, 0);
             free(_buf);
 #endif
             goto cleanup;
         }
     }
 
-    matches_count = search_buf(buf, f_len, file_full_path, binary_classified);
+    matches_count = search_buf(buf, f_len, file_full_path, binary_classified, 0);
 
 cleanup:
 
