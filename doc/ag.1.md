@@ -113,7 +113,7 @@ Recursively search for PATTERN in PATH. Like grep or ack, but faster.
     `mmap()` is faster than `read()`. (All but macOS.)
 
   * `--[no]multiline`:
-    Match regexes across newlines. Enabled by default.
+    Match regexes across newlines. Disabled by default.
 
   * `-n --norecurse`:
     Don't recurse into directories.

@@ -15,15 +15,13 @@ pthread_mutex_t work_queue_mtx = PTHREAD_MUTEX_INITIALIZER;
 
 symdir_t *symhash = NULL;
 
-/* Returns: -1 if skipped, otherwise # of matches */
-ssize_t search_buf(const char *buf, const size_t buf_len,
-                   const char *dir_full_path) {
-    int binary = -1; /* 1 = yes, 0 = no, -1 = don't know */
+/* Returns number of matches or -1 if skipped. */
+ssize_t search_buf(const char *buf, const size_t buf_len, const char *dir_full_path, int binary) {
+    /* binary: 1 = yes, 0 = no, -1 = unknown, call is_binary() */
     size_t buf_offset = 0;
 
-    if (opts.search_stream) {
-        binary = 0;
-    } else if (!opts.search_binary_files && opts.mmap) { /* if not using mmap, binary files have already been skipped */
+    /* if not using mmap, binary files have already been skipped */
+    if (binary == -1 && !opts.search_binary_files && opts.mmap) {
         binary = is_binary((const void *)buf, buf_len);
         if (binary) {
             log_debug("File %s is binary. Skipping...", dir_full_path);
@@ -112,7 +110,11 @@ ssize_t search_buf(const char *buf, const size_t buf_len,
             }
         }
     } else {
-        pcre2_match_data *match_data = pcre2_match_data_create(1, NULL);
+        /* Use one match-data object per thread. */
+        static __thread pcre2_match_data *match_data = NULL;
+        if (match_data == NULL) {
+            match_data = pcre2_match_data_create(1, NULL);
+        }
         if (match_data == NULL) {
             log_regex_match_error(PCRE2_ERROR_NOMEMORY, dir_full_path);
             free(matches);
@@ -166,7 +168,6 @@ ssize_t search_buf(const char *buf, const size_t buf_len,
         }
 
     regex_done:
-        pcre2_match_data_free(match_data);
         if (rc < 0 && rc != PCRE2_ERROR_NOMATCH) {
             log_regex_match_error(rc, dir_full_path);
             free(matches);
@@ -239,7 +240,7 @@ ssize_t search_stream(FILE *stream, const char *path) {
     for (i = 1; (line_len = getline(&line, &line_cap, stream)) > 0; i++) {
         ssize_t result;
         opts.stream_line_num = i;
-        result = search_buf(line, line_len, path);
+        result = search_buf(line, line_len, path, 0);
         if (result > 0) {
             if (matches_count == -1) {
                 matches_count = 0;
@@ -267,23 +268,7 @@ void search_file(const char *file_full_path) {
     int rv = 0;
     int matches_count = -1;
     FILE *fp = NULL;
-
-    rv = stat(file_full_path, &statbuf);
-    if (rv != 0) {
-        log_err("Skipping %s: Error fstat()ing file.", file_full_path);
-        goto cleanup;
-    }
-
-    if (opts.stdout_inode != 0 && opts.stdout_inode == statbuf.st_ino) {
-        log_debug("Skipping %s: stdout is redirected to it", file_full_path);
-        goto cleanup;
-    }
-
-    // handling only regular files and FIFOs
-    if (!S_ISREG(statbuf.st_mode) && !S_ISFIFO(statbuf.st_mode)) {
-        log_err("Skipping %s: Mode %u is not a file.", file_full_path, statbuf.st_mode);
-        goto cleanup;
-    }
+    int binary_classified = -1; /* 0 once the read() path has sampled the file */
 
     fd = open(file_full_path, O_RDONLY);
     if (fd < 0) {
@@ -292,7 +277,8 @@ void search_file(const char *file_full_path) {
         goto cleanup;
     }
 
-    // repeating stat check with file handle to prevent TOCTOU issue
+    /* Stat through the open fd, so a path that changes between a
+     * separate stat() and open() cannot confuse the checks below. */
     rv = fstat(fd, &statbuf);
     if (rv != 0) {
         log_err("Skipping %s: Error fstat()ing file.", file_full_path);
@@ -329,7 +315,7 @@ void search_file(const char *file_full_path) {
 
     if (f_len == 0) {
         if (opts.query[0] == '.' && opts.query_len == 1 && !opts.literal && opts.search_all_files) {
-            matches_count = search_buf("", f_len, file_full_path);
+            matches_count = search_buf("", f_len, file_full_path, -1);
         } else {
             log_debug("Skipping %s: file is empty.", file_full_path);
         }
@@ -390,6 +376,11 @@ void search_file(const char *file_full_path) {
                 goto cleanup;
             }
         }
+        if (!opts.search_binary_files) {
+            /* The sample above already classified the file as text, so
+             * search_buf() does not need to scan it a second time. */
+            binary_classified = 0;
+        }
     }
 #endif
 
@@ -412,14 +403,14 @@ void search_file(const char *file_full_path) {
                 log_err("Cannot decompress zipped file %s", file_full_path);
                 goto cleanup;
             }
-            matches_count = search_buf(_buf, _buf_len, file_full_path);
+            matches_count = search_buf(_buf, _buf_len, file_full_path, -1);
             free(_buf);
 #endif
             goto cleanup;
         }
     }
 
-    matches_count = search_buf(buf, f_len, file_full_path);
+    matches_count = search_buf(buf, f_len, file_full_path, binary_classified);
 
 cleanup:
 

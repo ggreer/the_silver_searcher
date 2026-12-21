@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
     char **base_paths = NULL;
     char **paths = NULL;
     int i;
-    uint32_t pcre_opts = PCRE2_MULTILINE;
+    uint32_t pcre_opts = 0;
     worker_t *workers = NULL;
     int workers_len;
     int num_cores;
@@ -127,6 +127,9 @@ int main(int argc, char **argv) {
             opts.literal_ends_wordchar = is_wordchar(opts.query[opts.query_len - 1]);
         }
     } else {
+        if (opts.multiline) {
+            pcre_opts |= PCRE2_MULTILINE;
+        }
         if (opts.casing == CASE_INSENSITIVE) {
             pcre_opts |= PCRE2_CASELESS;
         }

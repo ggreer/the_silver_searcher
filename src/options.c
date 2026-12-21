@@ -166,7 +166,6 @@ void init_options(void) {
 #else
     opts.mmap = TRUE;
 #endif
-    opts.multiline = TRUE;
     opts.width = 0;
     opts.left_context = DEFAULT_INLINE_CONTEXT_LEN;
     opts.right_context = DEFAULT_INLINE_CONTEXT_LEN;

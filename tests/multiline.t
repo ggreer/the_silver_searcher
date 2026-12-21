@@ -5,9 +5,14 @@ Setup:
   $ printf 'ever\n' >> blah.txt
   $ printf 'whatever\n' >> blah.txt
 
-Multiline:
+Multiline is off by default:
 
   $ ag 'wh[^w]+er' .
+  blah.txt:3:whatever
+
+With --multiline, regexes match across lines:
+
+  $ ag --multiline 'wh[^w]+er' .
   blah.txt:1:what
   blah.txt:2:ever
   blah.txt:3:whatever

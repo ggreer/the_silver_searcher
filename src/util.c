@@ -345,14 +345,16 @@ void log_regex_match_error(int error_code, const char *path) {
 }
 
 int regex_matches(const pcre2_code *regex, const char *subject) {
-    pcre2_match_data *match_data = pcre2_match_data_create(1, NULL);
+    static __thread pcre2_match_data *match_data = NULL;
+    if (match_data == NULL) {
+        match_data = pcre2_match_data_create(1, NULL);
+    }
     if (match_data == NULL) {
         log_regex_match_error(PCRE2_ERROR_NOMEMORY, subject);
         return 0;
     }
 
     int rc = pcre2_match(regex, (PCRE2_SPTR)subject, strlen(subject), 0, 0, match_data, NULL);
-    pcre2_match_data_free(match_data);
     if (rc < 0 && rc != PCRE2_ERROR_NOMATCH) {
         log_regex_match_error(rc, subject);
     }
@@ -641,11 +643,9 @@ ssize_t getline(char **lineptr, size_t *n, FILE *stream) {
 
 ssize_t buf_getline(const char **line, const char *buf, const size_t buf_len, const size_t buf_offset) {
     const char *cur = buf + buf_offset;
-    ssize_t i;
-    for (i = 0; (buf_offset + i < buf_len) && cur[i] != '\n'; i++) {
-    }
+    const char *newline = memchr(cur, '\n', buf_len - buf_offset);
     *line = cur;
-    return i;
+    return newline ? (ssize_t)(newline - cur) : (ssize_t)(buf_len - buf_offset);
 }
 
 #ifndef HAVE_REALPATH
