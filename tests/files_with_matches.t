@@ -61,3 +61,24 @@ Files without inverted matches:
   [1]
   $ ag --files-without-matches --invert-match duck duck.txt goose.txt
   duck.txt
+
+Directories with more than 32 entries exercise ag_scandir()'s
+reallocation of its names array (32 -> 64 -> 128):
+
+  $ mkdir many
+  $ for i in $(seq 1 70); do if [ $((i % 2)) -eq 0 ]; then printf 'foo\n' > many/f$(printf '%02d' $i).txt; else printf 'bar\n' > many/f$(printf '%02d' $i).txt; fi; done
+
+  $ ag --files-with-matches foo many | wc -l
+  35
+
+  $ ag --files-with-matches bar many | wc -l
+  35
+
+  $ ag --files-with-matches 'oo|ar' many | wc -l
+  70
+
+  $ ag --files-with-matches foo many | sort | head -1
+  many/f02.txt
+
+  $ ag --files-with-matches foo many | sort | tail -1
+  many/f70.txt
