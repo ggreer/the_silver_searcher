@@ -13,9 +13,7 @@ extern pthread_mutex_t print_mtx;
 
 enum log_level {
     LOG_LEVEL_DEBUG = 1,
-    LOG_LEVEL_MSG = 2,
-    LOG_LEVEL_WARN = 3,
-    LOG_LEVEL_ERR = 4,
+    LOG_LEVEL_ERR = 2,
     LOG_LEVEL_NONE = 10
 };
 

@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
     }
 #endif
 
-    set_log_level(LOG_LEVEL_WARN);
+    set_log_level(LOG_LEVEL_ERR);
 
     work_queue = NULL;
     work_queue_tail = NULL;
@@ -163,8 +163,8 @@ int main(int argc, char **argv) {
                 CPU_SET(i % num_cores, &cpu_set);
                 rv = pthread_setaffinity_np(workers[i].thread, sizeof(cpu_set), &cpu_set);
                 if (rv) {
-                    log_err("Error in pthread_setaffinity_np(): %s", strerror(rv));
-                    log_err("Performance may be affected. Use --noaffinity to suppress this message.");
+                    log_debug("Error in pthread_setaffinity_np(): %s", strerror(rv));
+                    log_debug("Performance may be affected. Use --noaffinity to suppress this message.");
                 } else {
                     log_debug("Thread %i set to CPU %i", i, i);
                 }

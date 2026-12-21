@@ -37,12 +37,6 @@ void vplog(const unsigned int level, const char *fmt, va_list args) {
         case LOG_LEVEL_DEBUG:
             fprintf(stream, "DEBUG: ");
             break;
-        case LOG_LEVEL_MSG:
-            fprintf(stream, "MSG: ");
-            break;
-        case LOG_LEVEL_WARN:
-            fprintf(stream, "WARN: ");
-            break;
         case LOG_LEVEL_ERR:
             stream = stderr;
             fprintf(stream, "ERR: ");
