@@ -1,5 +1,6 @@
 *.dSYM
 *.gcda
+*.gcno
 *.o
 *.plist
 .deps
@@ -13,6 +14,8 @@ cachegrind.out.*
 callgrind.out.*
 clang_output_*
 compile
+coverage-html/
+coverage.info
 config.guess
 config.log
 config.status
