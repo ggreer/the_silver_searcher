@@ -24,7 +24,7 @@ AX_PTHREAD(
     [AC_MSG_WARN([No pthread support. Ag will be slower due to running single-threaded.])]
 )
 
-# Run CFLAGS="-pg" ./configure if you want debug symbols
+# The optional make profile target adds -pg to its own objects.
 if ! echo "$CFLAGS" | "$GREP" '\(^\|[[[:space:]]]\)-O' > /dev/null; then
     CFLAGS="$CFLAGS -O2"
 fi
