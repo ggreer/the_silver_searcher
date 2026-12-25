@@ -2,14 +2,7 @@
 #include "print.h"
 #include "scandir.h"
 
-work_queue_t *work_queue = NULL;
-work_queue_t *work_queue_tail = NULL;
-int done_adding_files = 0;
-pthread_cond_t files_ready = PTHREAD_COND_INITIALIZER;
-pthread_mutex_t stats_mtx = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t work_queue_mtx = PTHREAD_MUTEX_INITIALIZER;
-
-symdir_t *symhash = NULL;
+static __thread ag_stats worker_stats;
 
 static int filename_only_output(void) {
     return opts.print_filename_only || opts.print_nonmatching_files || opts.print_all_paths;
@@ -100,11 +93,7 @@ ssize_t search_buf(const char *buf, const size_t buf_len, const char *dir_full_p
             }
         }
     } else {
-        /* Use one match-data object per thread. */
-        static __thread pcre2_match_data *match_data = NULL;
-        if (match_data == NULL) {
-            match_data = pcre2_match_data_create(1, NULL);
-        }
+        pcre2_match_data *match_data = get_match_data();
         if (match_data == NULL) {
             log_regex_match_error(PCRE2_ERROR_NOMEMORY, dir_full_path);
             free(matches);
@@ -170,14 +159,13 @@ ssize_t search_buf(const char *buf, const size_t buf_len, const char *dir_full_p
     }
 
     if (opts.stats) {
-        pthread_mutex_lock(&stats_mtx);
-        stats.total_bytes += buf_len;
-        stats.total_files++;
-        stats.total_matches += matches_len;
+        ag_stats *totals = opts.search_stream ? &stats : &worker_stats;
+        totals->total_bytes += buf_len;
+        totals->total_files++;
+        totals->total_matches += matches_len;
         if (matches_len > 0) {
-            stats.total_file_matches++;
+            totals->total_file_matches++;
         }
-        pthread_mutex_unlock(&stats_mtx);
     }
 
     int defer_print = line_by_line && !opts.search_stream && filename_only_output();
@@ -197,8 +185,8 @@ ssize_t search_buf(const char *buf, const size_t buf_len, const char *dir_full_p
         } else {
             print_file_matches(dir_full_path, buf, buf_len, matches, matches_len, line_by_line);
         }
-        pthread_mutex_unlock(&print_mtx);
         opts.match_found = 1;
+        pthread_mutex_unlock(&print_mtx);
     } else if (!defer_print && opts.search_stream && opts.passthrough) {
         fprintf(out_fd, "%s", buf);
     } else if (!defer_print) {
@@ -224,14 +212,11 @@ ssize_t search_stream(FILE *stream, const char *path) {
     ssize_t matches_count = 0;
     ssize_t line_len = 0;
     size_t line_cap = 0;
-    size_t i;
 
     print_init_context();
 
-    for (i = 1; (line_len = getline(&line, &line_cap, stream)) > 0; i++) {
-        ssize_t result;
-        opts.stream_line_num = i;
-        result = search_buf(line, line_len, path, 0, 1);
+    while ((line_len = getline(&line, &line_cap, stream)) > 0) {
+        ssize_t result = search_buf(line, line_len, path, 0, 1);
         if (result > 0) {
             if (matches_count == -1) {
                 matches_count = 0;
@@ -243,11 +228,19 @@ ssize_t search_stream(FILE *stream, const char *path) {
         if (line[line_len - 1] == '\n') {
             line_len--;
         }
+        if (opts.after) {
+            pthread_mutex_lock(&print_mtx);
+        }
         print_trailing_context(path, line, line_len);
+        if (opts.after) {
+            pthread_mutex_unlock(&print_mtx);
+        }
     }
 
     if (matches_count > 0) {
+        pthread_mutex_lock(&print_mtx);
         opts.match_found = 1;
+        pthread_mutex_unlock(&print_mtx);
     }
 
     /* Filename-only modes were deferred by search_buf(); print once. */
@@ -275,7 +268,7 @@ ssize_t search_stream(FILE *stream, const char *path) {
     return matches_count;
 }
 
-void search_file(const char *file_full_path) {
+static void search_file(const char *file_full_path) {
     int fd = -1;
     size_t f_len = 0;
     char *buf = NULL;
@@ -447,8 +440,8 @@ cleanup:
     if (opts.print_nonmatching_files && matches_count == 0) {
         pthread_mutex_lock(&print_mtx);
         print_path(file_full_path, opts.path_sep);
-        pthread_mutex_unlock(&print_mtx);
         opts.match_found = 1;
+        pthread_mutex_unlock(&print_mtx);
     }
 
     print_cleanup_context();
@@ -470,94 +463,83 @@ cleanup:
     }
 }
 
-void *search_file_worker(void *i) {
-    work_queue_t *queue_item;
-    int worker_id = *(int *)i;
+/* Each directory keeps its parent until we're done traversing all its children.
+ * Ignore rules & symlink loop detection are local to this branch of the walk. */
+typedef struct directory {
+    struct directory *parent;
+    unsigned int refs;
+    ignores *ig;
+    const char *base_path;
+    int depth;
+    dev_t original_dev;
+    dev_t dev;
+    ino_t ino;
+} directory_t;
 
-    log_debug("Worker %i started", worker_id);
-    while (TRUE) {
-        pthread_mutex_lock(&work_queue_mtx);
-        while (work_queue == NULL) {
-            if (done_adding_files) {
-                pthread_mutex_unlock(&work_queue_mtx);
-                log_debug("Worker %i finished.", worker_id);
-                pthread_exit(NULL);
-            }
-            pthread_cond_wait(&files_ready, &work_queue_mtx);
+#define FILE_BATCH_SIZE 16
+typedef struct work {
+    struct work *next;
+    directory_t *dir; /* NULL for a bunch of regular files */
+    size_t count;
+    char *paths[FILE_BATCH_SIZE];
+} work_t;
+
+static work_t *head, *tail;
+static size_t active_workers;
+static pthread_cond_t work_ready = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t queue_mtx = PTHREAD_MUTEX_INITIALIZER;
+
+static void enqueue(work_t *work) {
+    pthread_mutex_lock(&queue_mtx);
+    if (tail) {
+        tail->next = work;
+    } else {
+        head = work;
+    }
+    tail = work;
+    pthread_cond_signal(&work_ready);
+    pthread_mutex_unlock(&queue_mtx);
+}
+
+static void enqueue_dir(directory_t *dir, char *path) {
+    work_t *work = ag_calloc(1, sizeof(work_t));
+    work->dir = dir;
+    work->paths[0] = path;
+    enqueue(work);
+}
+
+void enqueue_root(const char *base_path, const char *path) {
+    directory_t *dir = ag_calloc(1, sizeof(directory_t));
+    dir->refs = 1;
+    dir->ig = init_ignore(root_ignores, "", 0);
+    dir->base_path = base_path;
+#ifndef _WIN32
+    if (opts.one_dev) {
+        struct stat st;
+        if (lstat(path, &st) == -1) {
+            log_err("Failed to get device information for path %s. Skipping...", path);
+        } else {
+            dir->original_dev = st.st_dev;
         }
-        queue_item = work_queue;
-        work_queue = work_queue->next;
-        if (work_queue == NULL) {
-            work_queue_tail = NULL;
-        }
-        pthread_mutex_unlock(&work_queue_mtx);
-
-        search_file(queue_item->path);
-        free(queue_item->path);
-        free(queue_item);
     }
-}
-
-static int check_symloop_enter(const char *path, dirkey_t *outkey) {
-#ifdef _WIN32
-    return SYMLOOP_OK;
-#else
-    struct stat buf;
-    symdir_t *item_found = NULL;
-    symdir_t *new_item = NULL;
-
-    memset(outkey, 0, sizeof(dirkey_t));
-    outkey->dev = 0;
-    outkey->ino = 0;
-
-    int res = stat(path, &buf);
-    if (res != 0) {
-        log_err("Error stat()ing: %s", path);
-        return SYMLOOP_ERROR;
-    }
-
-    outkey->dev = buf.st_dev;
-    outkey->ino = buf.st_ino;
-
-    HASH_FIND(hh, symhash, outkey, sizeof(dirkey_t), item_found);
-    if (item_found) {
-        return SYMLOOP_LOOP;
-    }
-
-    new_item = (symdir_t *)ag_malloc(sizeof(symdir_t));
-    memcpy(&new_item->key, outkey, sizeof(dirkey_t));
-    HASH_ADD(hh, symhash, key, sizeof(dirkey_t), new_item);
-    return SYMLOOP_OK;
 #endif
+    enqueue_dir(dir, ag_strdup(path));
 }
 
-static int check_symloop_leave(dirkey_t *dirkey) {
-#ifdef _WIN32
-    return SYMLOOP_OK;
-#else
-    symdir_t *item_found = NULL;
-
-    if (dirkey->dev == 0 && dirkey->ino == 0) {
-        return SYMLOOP_ERROR;
+static void release_dir(directory_t *dir) {
+    while (dir && __atomic_sub_fetch(&dir->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+        directory_t *parent = dir->parent;
+        cleanup_ignore(dir->ig);
+        free(dir);
+        dir = parent;
     }
-
-    HASH_FIND(hh, symhash, dirkey, sizeof(dirkey_t), item_found);
-    if (!item_found) {
-        log_err("item not found! weird stuff...\n");
-        return SYMLOOP_ERROR;
-    }
-
-    HASH_DELETE(hh, symhash, item_found);
-    free(item_found);
-    return SYMLOOP_OK;
-#endif
 }
 
-/* TODO: Append matches to some data structure instead of just printing them out.
- * Then ag can have sweet summaries of matches/files scanned/time/etc.
- */
-void search_dir(ignores *ig, const char *base_path, const char *path, const int depth,
-                dev_t original_dev) {
+static void search_dir(directory_t *current, const char *path) {
+    ignores *ig = current->ig;
+    const char *base_path = current->base_path;
+    int depth = current->depth;
+    dev_t original_dev = current->original_dev;
     struct dirent **dir_list = NULL;
     struct dirent *dir = NULL;
     scandir_baton_t scandir_baton;
@@ -569,14 +551,22 @@ void search_dir(ignores *ig, const char *base_path, const char *path, const int 
     const char *ignore_file = NULL;
     int i;
 
-    int symres;
-    dirkey_t current_dirkey;
-
-    symres = check_symloop_enter(path, &current_dirkey);
-    if (symres == SYMLOOP_LOOP) {
-        log_err("Recursive directory loop: %s", path);
-        return;
+#ifndef _WIN32
+    struct stat st;
+    if (stat(path, &st) == -1) {
+        log_err("Error stat()ing: %s", path);
+    } else {
+        const directory_t *ancestor;
+        current->dev = st.st_dev;
+        current->ino = st.st_ino;
+        for (ancestor = current->parent; ancestor; ancestor = ancestor->parent) {
+            if (ancestor->dev == st.st_dev && ancestor->ino == st.st_ino) {
+                log_err("Recursive directory loop: %s", path);
+                return;
+            }
+        }
     }
+#endif
 
     /* find .*ignore files to load ignore patterns from */
     for (i = 0; opts.skip_vcs_ignores ? (i == 0) : (ignore_pattern_files[i] != NULL); i++) {
@@ -633,10 +623,13 @@ void search_dir(ignores *ig, const char *base_path, const char *path, const int 
         goto search_dir_cleanup;
     }
 
-    work_queue_t *queue_item;
+    work_t *batch = NULL;
+    size_t batch_size = FILE_BATCH_SIZE;
+    if (depth == 0) {
+        batch_size = ag_min(batch_size, 1 + (results - 1) / opts.workers);
+    }
 
     for (i = 0; i < results; i++) {
-        queue_item = NULL;
         dir = dir_list[i];
         ag_asprintf(&dir_full_path, "%s/%s", path, dir->d_name);
 
@@ -668,37 +661,43 @@ void search_dir(ignores *ig, const char *base_path, const char *path, const int 
                     log_debug("match_files: file_search_regex matched for %s.", dir_full_path);
                     pthread_mutex_lock(&print_mtx);
                     print_path(dir_full_path, opts.path_sep);
-                    pthread_mutex_unlock(&print_mtx);
                     opts.match_found = 1;
+                    pthread_mutex_unlock(&print_mtx);
                     goto cleanup;
                 }
             }
 
-            queue_item = ag_malloc(sizeof(work_queue_t));
-            queue_item->path = dir_full_path;
-            queue_item->next = NULL;
-            pthread_mutex_lock(&work_queue_mtx);
-            if (work_queue_tail == NULL) {
-                work_queue = queue_item;
+            if (opts.workers == 1 || (size_t)results <= batch_size) {
+                search_file(dir_full_path);
             } else {
-                work_queue_tail->next = queue_item;
+                if (!batch) {
+                    batch = ag_calloc(1, sizeof(work_t));
+                }
+                batch->paths[batch->count++] = dir_full_path;
+                dir_full_path = NULL;
+                if (batch->count == batch_size) {
+                    enqueue(batch);
+                    batch = NULL;
+                }
             }
-            work_queue_tail = queue_item;
-            pthread_cond_signal(&files_ready);
-            pthread_mutex_unlock(&work_queue_mtx);
-            log_debug("%s added to work queue", dir_full_path);
         } else if (opts.recurse_dirs) {
             if (depth < opts.max_search_depth || opts.max_search_depth == -1) {
-                log_debug("Searching dir %s", dir_full_path);
-                ignores *child_ig;
-#ifdef HAVE_DIRENT_DNAMLEN
-                child_ig = init_ignore(ig, dir->d_name, dir->d_namlen);
-#else
-                child_ig = init_ignore(ig, dir->d_name, strlen(dir->d_name));
-#endif
-                search_dir(child_ig, base_path, dir_full_path, depth + 1,
-                           original_dev);
-                cleanup_ignore(child_ig);
+                directory_t *child = ag_calloc(1, sizeof(directory_t));
+                child->parent = current;
+                __atomic_add_fetch(&current->refs, 1, __ATOMIC_RELAXED);
+                child->refs = 1;
+                child->ig = init_ignore(ig, dir->d_name, strlen(dir->d_name));
+                child->base_path = base_path;
+                child->depth = depth + 1;
+                child->original_dev = original_dev;
+                if (opts.workers == 1) {
+                    /* Preserve depth-first output order. */
+                    search_dir(child, dir_full_path);
+                    release_dir(child);
+                } else {
+                    enqueue_dir(child, dir_full_path);
+                    dir_full_path = NULL;
+                }
             } else {
                 if (opts.max_search_depth == DEFAULT_MAX_SEARCH_DEPTH) {
                     /*
@@ -716,14 +715,61 @@ void search_dir(ignores *ig, const char *base_path, const char *path, const int 
     cleanup:
         free(dir);
         dir = NULL;
-        if (queue_item == NULL) {
-            free(dir_full_path);
-            dir_full_path = NULL;
-        }
+        free(dir_full_path);
+    }
+    if (batch) {
+        enqueue(batch);
     }
 
 search_dir_cleanup:
-    check_symloop_leave(&current_dirkey);
     free(dir_list);
-    dir_list = NULL;
+}
+
+void *search_file_worker(void *i) {
+    int worker_id = *(int *)i;
+
+    log_debug("Worker %i started", worker_id);
+    pthread_mutex_lock(&queue_mtx);
+    for (;;) {
+        while (!head && active_workers) {
+            pthread_cond_wait(&work_ready, &queue_mtx);
+        }
+        if (!head) {
+            pthread_cond_broadcast(&work_ready);
+            break;
+        }
+        work_t *work = head;
+        head = head->next;
+        if (!head) {
+            tail = NULL;
+        }
+        active_workers++;
+        pthread_mutex_unlock(&queue_mtx);
+
+        if (work->dir) {
+            search_dir(work->dir, work->paths[0]);
+            release_dir(work->dir);
+            free(work->paths[0]);
+        } else {
+            size_t j;
+            for (j = 0; j < work->count; j++) {
+                search_file(work->paths[j]);
+                free(work->paths[j]);
+            }
+        }
+        free(work);
+
+        pthread_mutex_lock(&queue_mtx);
+        active_workers--;
+    }
+    if (opts.stats) {
+        stats.total_bytes += worker_stats.total_bytes;
+        stats.total_files += worker_stats.total_files;
+        stats.total_matches += worker_stats.total_matches;
+        stats.total_file_matches += worker_stats.total_file_matches;
+    }
+    pthread_mutex_unlock(&queue_mtx);
+    free_match_data();
+    log_debug("Worker %i finished.", worker_id);
+    return NULL;
 }

@@ -480,11 +480,23 @@ void log_regex_match_error(int error_code, const char *path) {
             rc >= 0 ? (const char *)error_message : "unknown PCRE2 error");
 }
 
-int regex_matches(const pcre2_code *regex, const char *subject) {
-    static __thread pcre2_match_data *match_data = NULL;
-    if (match_data == NULL) {
-        match_data = pcre2_match_data_create(1, NULL);
+/* Path filters and content searches run sequentially within a worker. */
+static __thread pcre2_match_data *worker_match_data;
+
+pcre2_match_data *get_match_data(void) {
+    if (!worker_match_data) {
+        worker_match_data = pcre2_match_data_create(1, NULL);
     }
+    return worker_match_data;
+}
+
+void free_match_data(void) {
+    pcre2_match_data_free(worker_match_data);
+    worker_match_data = NULL;
+}
+
+int regex_matches(const pcre2_code *regex, const char *subject) {
+    pcre2_match_data *match_data = get_match_data();
     if (match_data == NULL) {
         log_regex_match_error(PCRE2_ERROR_NOMEMORY, subject);
         return 0;

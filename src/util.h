@@ -86,6 +86,8 @@ size_t ag_min(size_t a, size_t b);
 size_t invert_matches(const char *buf, const size_t buf_len, match_t matches[], size_t matches_len);
 void realloc_matches(match_t **matches, size_t *matches_size, size_t matches_len);
 pcre2_code *compile_regex(const char *pattern, uint32_t flags);
+pcre2_match_data *get_match_data(void);
+void free_match_data(void);
 int regex_matches(const pcre2_code *regex, const char *subject);
 void log_regex_match_error(int error_code, const char *path);
 

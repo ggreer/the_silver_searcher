@@ -49,8 +49,6 @@ int main(int argc, char **argv) {
 
     set_log_level(LOG_LEVEL_ERR);
 
-    work_queue = NULL;
-    work_queue_tail = NULL;
     root_ignores = init_ignore(NULL, "", 0);
     out_fd = stdout;
 
@@ -90,20 +88,8 @@ int main(int argc, char **argv) {
     }
 
     log_debug("Using %i workers", workers_len);
-    done_adding_files = FALSE;
+    opts.workers = workers_len;
     workers = ag_calloc(workers_len, sizeof(worker_t));
-    if (pthread_cond_init(&files_ready, NULL)) {
-        die("pthread_cond_init failed!");
-    }
-    if (pthread_mutex_init(&print_mtx, NULL)) {
-        die("pthread_mutex_init failed!");
-    }
-    if (opts.stats && pthread_mutex_init(&stats_mtx, NULL)) {
-        die("pthread_mutex_init failed!");
-    }
-    if (pthread_mutex_init(&work_queue_mtx, NULL)) {
-        die("pthread_mutex_init failed!");
-    }
 
     if (opts.casing == CASE_SMART) {
         opts.casing = is_lowercase(opts.query) ? CASE_INSENSITIVE : CASE_SENSITIVE;
@@ -142,7 +128,12 @@ int main(int argc, char **argv) {
 
     if (opts.search_stream) {
         search_stream(stdin, "");
+        free_match_data();
     } else {
+        /* Seed all roots before workers can observe an empty queue. */
+        for (i = 0; paths[i] != NULL; i++) {
+            enqueue_root(base_paths[i], paths[i]);
+        }
         for (i = 0; i < workers_len; i++) {
             workers[i].id = i;
             int rv = pthread_create(&(workers[i].thread), NULL, &search_file_worker, &(workers[i].id));
@@ -178,26 +169,6 @@ int main(int argc, char **argv) {
             die("pledge: %s", strerror(errno));
         }
 #endif
-        for (i = 0; paths[i] != NULL; i++) {
-            log_debug("searching path %s for %s", paths[i], opts.query);
-            symhash = NULL;
-            ignores *ig = init_ignore(root_ignores, "", 0);
-            struct stat s = { .st_dev = 0 };
-#ifndef _WIN32
-            /* The device is ignored if opts.one_dev is false, so it's fine
-             * to leave it at the default 0
-             */
-            if (opts.one_dev && lstat(paths[i], &s) == -1) {
-                log_err("Failed to get device information for path %s. Skipping...", paths[i]);
-            }
-#endif
-            search_dir(ig, base_paths[i], paths[i], 0, s.st_dev);
-            cleanup_ignore(ig);
-        }
-        pthread_mutex_lock(&work_queue_mtx);
-        done_adding_files = TRUE;
-        pthread_cond_broadcast(&files_ready);
-        pthread_mutex_unlock(&work_queue_mtx);
         for (i = 0; i < workers_len; i++) {
             if (pthread_join(workers[i].thread, NULL)) {
                 die("pthread_join failed!");
@@ -212,15 +183,12 @@ int main(int argc, char **argv) {
         time_diff /= 1000000;
         printf("%zu matches\n%zu files contained matches\n%zu files searched\n%zu bytes searched\n%f seconds\n",
                stats.total_matches, stats.total_file_matches, stats.total_files, stats.total_bytes, time_diff);
-        pthread_mutex_destroy(&stats_mtx);
     }
 
     if (opts.pager) {
         pclose(out_fd);
     }
     cleanup_options();
-    pthread_cond_destroy(&files_ready);
-    pthread_mutex_destroy(&work_queue_mtx);
     pthread_mutex_destroy(&print_mtx);
     cleanup_ignore(root_ignores);
     free(workers);
