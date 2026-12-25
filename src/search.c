@@ -597,16 +597,24 @@ void search_dir(ignores *ig, const char *base_path, const char *path, const int 
     log_debug("search_dir: path is '%s', base_path is '%s', path_start is '%s'", path, base_path, path_start);
 
     scandir_baton.ig = ig;
-    scandir_baton.base_path = base_path;
-    scandir_baton.base_path_len = base_path_len;
-    scandir_baton.path_start = path_start;
+    /* Reuse the relative path prefix for every entry and ignore level. */
+    if (*path_start == '.') {
+        path_start++;
+    }
+    scandir_baton.prefix_len = strlen(path_start) + 1;
+    scandir_baton.capacity = scandir_baton.prefix_len + 256;
+    scandir_baton.path = ag_malloc(scandir_baton.capacity);
+    memcpy(scandir_baton.path, path_start, scandir_baton.prefix_len - 1);
+    scandir_baton.path[scandir_baton.prefix_len - 1] = '/';
 
     results = ag_scandir(path, &dir_list, &filename_filter, &scandir_baton);
+    int scan_error = errno;
+    free(scandir_baton.path);
     if (results == 0) {
         log_debug("No results found in directory %s", path);
         goto search_dir_cleanup;
     } else if (results == -1) {
-        if (errno == ENOTDIR) {
+        if (scan_error == ENOTDIR) {
             /* Not a directory. Probably a file. */
             if (depth == 0 && opts.paths_len == 1) {
                 /* If we're only searching one file, don't print the filename header at the top. */
@@ -620,7 +628,7 @@ void search_dir(ignores *ig, const char *base_path, const char *path, const int 
             }
             search_file(path);
         } else {
-            log_err("Error opening directory %s: %s", path, strerror(errno));
+            log_err("Error opening directory %s: %s", path, strerror(scan_error));
         }
         goto search_dir_cleanup;
     }

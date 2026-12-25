@@ -5,9 +5,9 @@
 
 typedef struct {
     const ignores *ig;
-    const char *base_path;
-    size_t base_path_len;
-    const char *path_start;
+    char *path;
+    size_t prefix_len;
+    size_t capacity;
 } scandir_baton_t;
 
 typedef int (*filter_fp)(const char *path, const struct dirent *, void *);

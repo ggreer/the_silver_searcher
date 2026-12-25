@@ -7,6 +7,8 @@
 struct ignores {
     char **extensions; /* File extensions to ignore */
     size_t extensions_len;
+    char **suffixes; /* Simple *.ext globs, matched after negations. */
+    size_t suffixes_len;
 
     char **names; /* Non-regex ignore lines. Sorted so we can binary search them. */
     size_t names_len;
@@ -20,8 +22,6 @@ struct ignores {
     char **slash_regexes;
     size_t slash_regexes_len;
 
-    const char *dirname;
-    size_t dirname_len;
     char *abs_path;
     size_t abs_path_len;
 
@@ -43,6 +43,6 @@ void load_ignore_patterns(ignores *ig, const char *path);
 
 int filename_filter(const char *path, const struct dirent *dir, void *baton);
 
-int is_empty(ignores *ig);
+int is_empty(const ignores *ig);
 
 #endif
