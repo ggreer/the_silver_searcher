@@ -10,7 +10,6 @@
 #include "config.h"
 #include "util.h"
 
-/* The hash search uses unaligned, little-endian loads. */
 #if defined(__x86_64__) || defined(__i386__)
 #define AG_HAVE_HASH_SEARCH 1
 #if defined(__clang__) || __GNUC__ >= 5
