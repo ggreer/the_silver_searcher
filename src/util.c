@@ -1,5 +1,6 @@
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +9,15 @@
 
 #include "config.h"
 #include "util.h"
+
+/* The hash search uses unaligned, little-endian loads. */
+#if defined(__x86_64__) || defined(__i386__)
+#define AG_HAVE_HASH_SEARCH 1
+#if defined(__clang__) || __GNUC__ >= 5
+#include <immintrin.h>
+#define AG_HAVE_AVX2_TARGET 1
+#endif
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -67,7 +77,7 @@ void free_strings(char **strs, const size_t strs_len) {
     free(strs);
 }
 
-void generate_alpha_skip(const char *find, size_t f_len, size_t skip_lookup[], const int case_sensitive) {
+static void generate_alpha_skip(const char *find, size_t f_len, size_t skip_lookup[], const int case_sensitive) {
     size_t i;
 
     for (i = 0; i < 256; i++) {
@@ -87,7 +97,7 @@ void generate_alpha_skip(const char *find, size_t f_len, size_t skip_lookup[], c
     }
 }
 
-int is_prefix(const char *s, const size_t s_len, const size_t pos, const int case_sensitive) {
+static int is_prefix(const char *s, const size_t s_len, const size_t pos, const int case_sensitive) {
     size_t i;
 
     for (i = 0; pos + i < s_len; i++) {
@@ -105,7 +115,7 @@ int is_prefix(const char *s, const size_t s_len, const size_t pos, const int cas
     return 1;
 }
 
-size_t suffix_len(const char *s, const size_t s_len, const size_t pos, const int case_sensitive) {
+static size_t suffix_len(const char *s, const size_t s_len, const size_t pos, const int case_sensitive) {
     size_t i;
 
     for (i = 0; i < pos; i++) {
@@ -123,7 +133,7 @@ size_t suffix_len(const char *s, const size_t s_len, const size_t pos, const int
     return i;
 }
 
-void generate_find_skip(const char *find, const size_t f_len, size_t **skip_lookup, const int case_sensitive) {
+static void generate_find_skip(const char *find, const size_t f_len, size_t **skip_lookup, const int case_sensitive) {
     size_t i;
     size_t s_len;
     size_t *sl = ag_malloc(f_len * sizeof(size_t));
@@ -159,7 +169,8 @@ size_t ag_min(size_t a, size_t b) {
     return a;
 }
 
-void generate_hash(const char *find, const size_t f_len, uint8_t *h_table, const int case_sensitive) {
+#ifdef AG_HAVE_HASH_SEARCH
+static void generate_hash(const char *find, const size_t f_len, uint8_t *h_table, const int case_sensitive) {
     int i;
     for (i = f_len - sizeof(uint16_t); i >= 0; i--) {
         // Add all 2^sizeof(uint16_t) combinations of capital letters to the hash table
@@ -184,35 +195,85 @@ void generate_hash(const char *find, const size_t f_len, uint8_t *h_table, const
         }
     }
 }
+#endif
 
 static int literal_byte_matches(unsigned char c, unsigned char query, int case_sensitive) {
     return (case_sensitive ? c : tolower(c)) == query;
 }
 
 /* Boyer-Moore strstr */
-const char *boyer_moore_strnstr(const char *s, const char *find, const size_t s_len, const size_t f_len,
-                                const size_t alpha_skip_lookup[], const size_t *find_skip_lookup, const int case_insensitive) {
+static const char *boyer_moore_strnstr(const char *s, const char *find, const size_t s_len, const size_t f_len,
+                                       const size_t alpha_skip_lookup[], const size_t *find_skip, const int case_sensitive) {
     ssize_t i;
     size_t pos = f_len - 1;
 
     while (pos < s_len) {
-        for (i = f_len - 1; i >= 0 && literal_byte_matches(s[pos], find[i], !case_insensitive); pos--, i--) {
+        for (i = f_len - 1; literal_byte_matches(s[pos], find[i], case_sensitive); pos--, i--) {
+            if (i == 0) {
+                return s + pos;
+            }
         }
-        if (i < 0) {
-            return s + pos + 1;
-        }
-        pos += ag_max(alpha_skip_lookup[(unsigned char)s[pos]], find_skip_lookup[i]);
+        pos += ag_max(alpha_skip_lookup[(unsigned char)s[pos]], find_skip[i]);
     }
 
     return NULL;
 }
 
+#ifdef AG_HAVE_AVX2_TARGET
+static int ascii_literal(const char *find, size_t len) {
+    size_t i;
+    for (i = 0; i < len; i++) {
+        if ((unsigned char)find[i] >= 128) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Test 32 possible starts at once. The query has already been lowercased for insensitive searches. */
+__attribute__((target("avx2"))) static const char *avx2_strnstr(const char *s, const char *find, size_t s_len, size_t f_len, int case_sensitive) {
+    size_t last = f_len - 1;
+    const __m256i first_byte = _mm256_set1_epi8(find[0]);
+    const __m256i last_byte = _mm256_set1_epi8(find[last]);
+    const __m256i first_mask = _mm256_set1_epi8(!case_sensitive && find[0] >= 'a' && find[0] <= 'z' ? 0x20 : 0);
+    const __m256i last_mask = _mm256_set1_epi8(!case_sensitive && find[last] >= 'a' && find[last] <= 'z' ? 0x20 : 0);
+    /* Overlap the last block if needed, keeping both loads within the file. */
+    const char *final_block = s + (s_len - last - 32);
+    for (;;) {
+        __m256i first, end;
+        memcpy(&first, s, sizeof(first));
+        memcpy(&end, s + last, sizeof(end));
+        first = _mm256_cmpeq_epi8(_mm256_or_si256(first, first_mask), first_byte);
+        end = _mm256_cmpeq_epi8(_mm256_or_si256(end, last_mask), last_byte);
+        unsigned int candidates = (unsigned int)_mm256_movemask_epi8(_mm256_and_si256(first, end));
+        while (candidates) {
+            const char *candidate = s + __builtin_ctz(candidates);
+            if (case_sensitive) {
+                if (memcmp(candidate, find, f_len) == 0) {
+                    return candidate;
+                }
+            } else {
+                size_t i;
+                for (i = 1; i < last && tolower((unsigned char)candidate[i]) == (unsigned char)find[i]; i++) {
+                }
+                if (i == last) {
+                    return candidate;
+                }
+            }
+            candidates &= candidates - 1;
+        }
+        if (s == final_block) {
+            return NULL;
+        }
+        s = final_block - s < 32 ? final_block : s + 32;
+    }
+}
+#endif
+
+#ifdef AG_HAVE_HASH_SEARCH
 // Clang's -fsanitize=alignment (included in -fsanitize=undefined) will flag
 // the intentional unaligned access here, so suppress it for this function
-NO_SANITIZE_ALIGNMENT const char *hash_strnstr(const char *s, const char *find, const size_t s_len, const size_t f_len, uint8_t *h_table, const int case_sensitive) {
-    if (s_len < f_len)
-        return NULL;
-
+static NO_SANITIZE_ALIGNMENT const char *hash_strnstr(const char *s, const char *find, const size_t s_len, const size_t f_len, uint8_t *h_table, const int case_sensitive) {
     // Step through s
     const size_t step = f_len - sizeof(uint16_t) + 1;
     size_t s_i = f_len - sizeof(uint16_t);
@@ -242,6 +303,77 @@ NO_SANITIZE_ALIGNMENT const char *hash_strnstr(const char *s, const char *find, 
     next_start:;
     }
     return NULL;
+}
+#endif
+
+static size_t alpha_skip[256];
+size_t *find_skip_lookup;
+#ifdef AG_HAVE_HASH_SEARCH
+static uint8_t hash_table[H_SIZE] __attribute__((aligned(64)));
+#endif
+#ifdef AG_HAVE_AVX2_TARGET
+static int use_avx2;
+#endif
+static enum { LITERAL_BOYER_MOORE,
+              LITERAL_HASH,
+              LITERAL_MEMMEM } literal_fallback;
+
+void init_literal_search(void) {
+    const size_t len = opts.query_len;
+    const int case_sensitive = opts.casing == CASE_SENSITIVE;
+
+    literal_fallback = LITERAL_BOYER_MOORE;
+    if (len >= 2 * sizeof(uint16_t) - 1 && len < UCHAR_MAX) {
+#ifdef AG_HAVE_AVX2_TARGET
+        use_avx2 = len <= 32 && __builtin_cpu_supports("avx2") &&
+                   (case_sensitive || ascii_literal(opts.query, len));
+#endif
+#ifdef AG_HAVE_HASH_SEARCH
+        literal_fallback = LITERAL_HASH;
+#endif
+#ifdef HAVE_MEMMEM
+        if (case_sensitive) {
+            literal_fallback = LITERAL_MEMMEM;
+        }
+#endif
+    }
+
+#ifdef AG_HAVE_HASH_SEARCH
+    if (literal_fallback == LITERAL_HASH) {
+        generate_hash(opts.query, len, hash_table, case_sensitive);
+    }
+#endif
+    if (literal_fallback == LITERAL_BOYER_MOORE) {
+        generate_alpha_skip(opts.query, len, alpha_skip, case_sensitive);
+    }
+    /* Whole-word searches also use this table to skip rejected matches. */
+    if (literal_fallback == LITERAL_BOYER_MOORE || opts.word_regexp) {
+        generate_find_skip(opts.query, len, &find_skip_lookup, case_sensitive);
+    }
+}
+
+const char *literal_strnstr(const char *s, size_t s_len) {
+    const size_t len = opts.query_len;
+    if (s_len < len) {
+        return NULL;
+    }
+#ifdef AG_HAVE_AVX2_TARGET
+    /* A vector needs 32 possible starting positions in the remaining buffer. */
+    if (use_avx2 && s_len - len >= 31) {
+        return avx2_strnstr(s, opts.query, s_len, len, opts.casing == CASE_SENSITIVE);
+    }
+#endif
+#ifdef HAVE_MEMMEM
+    if (literal_fallback == LITERAL_MEMMEM) {
+        return memmem(s, s_len, opts.query, len);
+    }
+#endif
+#ifdef AG_HAVE_HASH_SEARCH
+    if (literal_fallback == LITERAL_HASH) {
+        return hash_strnstr(s, opts.query, s_len, len, hash_table, opts.casing == CASE_SENSITIVE);
+    }
+#endif
+    return boyer_moore_strnstr(s, opts.query, s_len, len, alpha_skip, find_skip_lookup, opts.casing == CASE_SENSITIVE);
 }
 
 size_t invert_matches(const char *buf, const size_t buf_len, match_t matches[], size_t matches_len) {

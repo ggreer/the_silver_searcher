@@ -30,10 +30,6 @@
 #include "uthash.h"
 #include "util.h"
 
-extern size_t alpha_skip_lookup[256];
-extern size_t *find_skip_lookup;
-extern uint8_t h_table[H_SIZE] __attribute__((aligned(64)));
-
 struct work_queue_t {
     char *path;
     struct work_queue_t *next;

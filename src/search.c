@@ -2,10 +2,6 @@
 #include "print.h"
 #include "scandir.h"
 
-size_t alpha_skip_lookup[256];
-size_t *find_skip_lookup;
-uint8_t h_table[H_SIZE] __attribute__((aligned(64)));
-
 work_queue_t *work_queue = NULL;
 work_queue_t *work_queue_tail = NULL;
 int done_adding_files = 0;
@@ -63,17 +59,7 @@ ssize_t search_buf(const char *buf, const size_t buf_len, const char *dir_full_p
         const char *match_ptr = buf;
 
         while (buf_offset < buf_len) {
-/* hash_strnstr only for little-endian platforms that allow unaligned access */
-#if defined(__i386__) || defined(__x86_64__)
-            /* Decide whether to fall back on boyer-moore */
-            if ((size_t)opts.query_len < 2 * sizeof(uint16_t) - 1 || opts.query_len >= UCHAR_MAX) {
-                match_ptr = boyer_moore_strnstr(match_ptr, opts.query, buf_len - buf_offset, opts.query_len, alpha_skip_lookup, find_skip_lookup, opts.casing == CASE_INSENSITIVE);
-            } else {
-                match_ptr = hash_strnstr(match_ptr, opts.query, buf_len - buf_offset, opts.query_len, h_table, opts.casing == CASE_SENSITIVE);
-            }
-#else
-            match_ptr = boyer_moore_strnstr(match_ptr, opts.query, buf_len - buf_offset, opts.query_len, alpha_skip_lookup, find_skip_lookup, opts.casing == CASE_INSENSITIVE);
-#endif
+            match_ptr = literal_strnstr(match_ptr, buf_len - buf_offset);
 
             if (match_ptr == NULL) {
                 break;
