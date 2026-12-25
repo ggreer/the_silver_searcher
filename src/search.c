@@ -268,7 +268,19 @@ ssize_t search_stream(FILE *stream, const char *path) {
     return matches_count;
 }
 
-static void search_file(const char *file_full_path) {
+/* Reuse one buffer per worker for small files.
+ * mmap() overhead isn't worth it for small files,
+ * but we also don't want to put a ton of stuff on the heap,
+ * so don't use it for files >256KB
+ */
+#define READ_BUFFER_SIZE (256 * 1024)
+
+static void search_file(const char *file_full_path, char **read_buffer) {
+#ifndef _WIN32
+    int mapped = FALSE;
+#else
+    (void)read_buffer;
+#endif
     int fd = -1;
     size_t f_len = 0;
     char *buf = NULL;
@@ -356,22 +368,28 @@ static void search_file(const char *file_full_path) {
     }
 #else
 
-    if (opts.mmap) {
+    mapped = opts.mmap == TRUE || (opts.mmap == MMAP_AUTO && f_len > READ_BUFFER_SIZE);
+    if (mapped) {
         buf = mmap(0, f_len, PROT_READ, MAP_PRIVATE, fd, 0);
         if (buf == MAP_FAILED) {
             log_err("File %s failed to load: %s.", file_full_path, strerror(errno));
             goto cleanup;
         }
-#if HAVE_MADVISE
-        madvise(buf, f_len, MADV_SEQUENTIAL);
-#elif HAVE_POSIX_FADVISE
-        posix_fadvise(fd, 0, f_len, POSIX_MADV_SEQUENTIAL);
-#endif
     } else {
-        buf = ag_malloc(f_len);
+        if (f_len <= READ_BUFFER_SIZE) {
+            if (!*read_buffer) {
+                *read_buffer = ag_malloc(READ_BUFFER_SIZE);
+            }
+            buf = *read_buffer;
+        } else {
+            buf = ag_malloc(f_len);
+        }
 
+        /* Read small files before calling is_binary() on them.
+         * When mmap is disabled, & we're ignoring binary files, & the file is big,
+         * only read enough for is_binary() (512 bytes). */
         size_t bytes_read = 0;
-        size_t sample_len = opts.search_binary_files ? 0 : ag_min(f_len, 512);
+        size_t sample_len = opts.search_binary_files ? 0 : (f_len <= READ_BUFFER_SIZE ? f_len : 512);
         while (bytes_read < f_len) {
             size_t end = bytes_read < sample_len ? sample_len : f_len;
             ssize_t count = read(fd, buf + bytes_read, end - bytes_read);
@@ -449,11 +467,11 @@ cleanup:
 #ifdef _WIN32
         UnmapViewOfFile(buf);
 #else
-        if (opts.mmap) {
+        if (mapped) {
             if (buf != MAP_FAILED) {
                 munmap(buf, f_len);
             }
-        } else {
+        } else if (buf != *read_buffer) {
             free(buf);
         }
 #endif
@@ -535,7 +553,7 @@ static void release_dir(directory_t *dir) {
     }
 }
 
-static void search_dir(directory_t *current, const char *path) {
+static void search_dir(directory_t *current, const char *path, char **read_buffer) {
     ignores *ig = current->ig;
     const char *base_path = current->base_path;
     int depth = current->depth;
@@ -616,7 +634,7 @@ static void search_dir(directory_t *current, const char *path) {
                     opts.print_line_numbers = FALSE;
                 }
             }
-            search_file(path);
+            search_file(path, read_buffer);
         } else {
             log_err("Error opening directory %s: %s", path, strerror(scan_error));
         }
@@ -668,7 +686,7 @@ static void search_dir(directory_t *current, const char *path) {
             }
 
             if (opts.workers == 1 || (size_t)results <= batch_size) {
-                search_file(dir_full_path);
+                search_file(dir_full_path, read_buffer);
             } else {
                 if (!batch) {
                     batch = ag_calloc(1, sizeof(work_t));
@@ -692,7 +710,7 @@ static void search_dir(directory_t *current, const char *path) {
                 child->original_dev = original_dev;
                 if (opts.workers == 1) {
                     /* Preserve depth-first output order. */
-                    search_dir(child, dir_full_path);
+                    search_dir(child, dir_full_path, read_buffer);
                     release_dir(child);
                 } else {
                     enqueue_dir(child, dir_full_path);
@@ -727,6 +745,7 @@ search_dir_cleanup:
 
 void *search_file_worker(void *i) {
     int worker_id = *(int *)i;
+    char *read_buffer = NULL;
 
     log_debug("Worker %i started", worker_id);
     pthread_mutex_lock(&queue_mtx);
@@ -747,13 +766,13 @@ void *search_file_worker(void *i) {
         pthread_mutex_unlock(&queue_mtx);
 
         if (work->dir) {
-            search_dir(work->dir, work->paths[0]);
+            search_dir(work->dir, work->paths[0], &read_buffer);
             release_dir(work->dir);
             free(work->paths[0]);
         } else {
             size_t j;
             for (j = 0; j < work->count; j++) {
-                search_file(work->paths[j]);
+                search_file(work->paths[j], &read_buffer);
                 free(work->paths[j]);
             }
         }
@@ -770,6 +789,7 @@ void *search_file_worker(void *i) {
     }
     pthread_mutex_unlock(&queue_mtx);
     free_match_data();
+    free(read_buffer);
     log_debug("Worker %i finished.", worker_id);
     return NULL;
 }

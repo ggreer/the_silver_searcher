@@ -100,7 +100,7 @@ See \fBFILE TYPES\fR below\.
 Skip the rest of a file after NUM matches\. Default is 0, which never skips\.
 .TP
 \fB\-\-[no]mmap\fR
-Toggle use of memory\-mapped I/O\. Defaults to true on platforms where \fBmmap()\fR is faster than \fBread()\fR\. (All but macOS\.)
+Force memory\-mapped I/O or buffered reads\. By default, use buffered reads for files up to 256 KiB and memory maps for larger files\. On macOS the default is always buffered reads\.
 .TP
 \fB\-\-[no]multiline\fR
 Match regexes across newlines\. Disabled by default\.

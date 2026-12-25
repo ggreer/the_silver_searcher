@@ -161,10 +161,10 @@ void init_options(void) {
     opts.max_matches_per_file = 0;
     opts.max_search_depth = DEFAULT_MAX_SEARCH_DEPTH;
 #if defined(__APPLE__) || defined(__MACH__)
-    /* mamp() is slower than normal read() on macos. default to off */
+    /* mmap() is slower than normal read() on macos, even for large files.*/
     opts.mmap = FALSE;
 #else
-    opts.mmap = TRUE;
+    opts.mmap = MMAP_AUTO;
 #endif
     opts.width = 0;
     opts.left_context = DEFAULT_INLINE_CONTEXT_LEN;
