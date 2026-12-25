@@ -832,6 +832,9 @@ void parse_options(int argc, char **argv, char **base_paths[], char **paths[]) {
 #ifdef PATH_MAX
             tmp = ag_malloc(PATH_MAX);
             base_path = realpath(path, tmp);
+            if (!base_path) {
+                free(tmp);
+            }
 #else
             base_path = realpath(path, NULL);
 #endif
@@ -856,6 +859,9 @@ void parse_options(int argc, char **argv, char **base_paths[], char **paths[]) {
 #ifdef PATH_MAX
         tmp = ag_malloc(PATH_MAX);
         (*base_paths)[0] = realpath(path, tmp);
+        if (!(*base_paths)[0]) {
+            free(tmp);
+        }
 #else
         (*base_paths)[0] = realpath(path, NULL);
 #endif

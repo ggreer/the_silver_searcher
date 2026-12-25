@@ -330,6 +330,11 @@ void search_file(const char *file_full_path) {
     if (statbuf.st_mode & S_IFIFO) {
         log_debug("%s is a named pipe. stream searching", file_full_path);
         fp = fdopen(fd, "r");
+        if (!fp) {
+            log_err("Skipping %s: %s", file_full_path, strerror(errno));
+            goto cleanup;
+        }
+        fd = -1; /* fclose owns the descriptor now. */
         matches_count = search_stream(fp, file_full_path);
         fclose(fp);
         goto cleanup;
@@ -424,6 +429,7 @@ void search_file(const char *file_full_path) {
                 goto cleanup;
             }
             fp = decompress_open(fd, "r", zip_type);
+            fd = -1; /* decompress_open takes ownership even on error. */
             if (fp == NULL) {
                 log_err("Skipping %s: Unsupported or unreadable compression type.", file_full_path);
                 goto cleanup;

@@ -16,6 +16,7 @@ typedef _off64_t off64_t;
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "config.h"
 
@@ -192,6 +193,8 @@ out:
     if (res == NULL) {
         if (in != NULL)
             fclose(in);
+        else
+            close(fd);
         if (cookie != NULL)
             free(cookie);
     }
