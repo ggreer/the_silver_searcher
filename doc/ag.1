@@ -13,7 +13,7 @@ Recursively search for PATTERN in PATH\. Like grep or ack, but faster\.
 Output results in a format parseable by AckMate \fIhttps://github\.com/protocool/AckMate\fR\.
 .TP
 \fB\-\-[no]affinity\fR
-Set thread affinity (if platform supports it)\. Default is true\.
+Set thread affinity (if platform supports it)\. Default is false\.
 .TP
 \fB\-a \-\-all\-types\fR
 Search all files\. This doesn't include hidden files, and doesn't respect any ignore files\.
@@ -190,7 +190,7 @@ Then use \fB:grep\fR to grep for something\. Then use \fB:copen\fR, \fB:cn\fR, \
 Only match whole words\.
 .TP
 \fB\-\-workers NUM\fR
-Use NUM worker threads\. Default is the number of CPU cores, with a max of 8\.
+Use NUM worker threads\. Default is the number of CPU cores, with a max of 12\.
 .TP
 \fB\-W \-\-width NUM\fR
 Truncate match lines after NUM characters\.

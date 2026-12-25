@@ -178,7 +178,7 @@ void init_options(void) {
     opts.color_path = ag_strdup(color_path);
     opts.color_match = ag_strdup(color_match);
     opts.color_line_number = ag_strdup(color_line_number);
-    opts.use_thread_affinity = TRUE;
+    opts.use_thread_affinity = FALSE;
 }
 
 void cleanup_options(void) {
