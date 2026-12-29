@@ -7,6 +7,8 @@ typedef struct {
     const ignores *ig;
     char *path;
     size_t prefix_len;
+    size_t global_offset;
+    size_t relative_offset;
     size_t capacity;
 } scandir_baton_t;
 

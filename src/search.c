@@ -605,15 +605,20 @@ static void search_dir(directory_t *current, const char *path, char **read_buffe
     log_debug("search_dir: path is '%s', base_path is '%s', path_start is '%s'", path, base_path, path_start);
 
     scandir_baton.ig = ig;
-    /* Reuse the relative path prefix for every entry and ignore level. */
+    /* Keep the original path for global filters. Local ignore files match
+     * from the search root, regardless of how it was spelled on the command
+     * line. init_ignore already tracks the directory below that root. */
     if (*path_start == '.') {
         path_start++;
     }
-    scandir_baton.prefix_len = strlen(path_start) + 1;
+    size_t path_len = strlen(path);
+    scandir_baton.global_offset = path_start - path;
+    scandir_baton.relative_offset = path_len - ig->abs_path_len;
+    scandir_baton.prefix_len = path_len + 1;
     scandir_baton.capacity = scandir_baton.prefix_len + 256;
     scandir_baton.path = ag_malloc(scandir_baton.capacity);
-    memcpy(scandir_baton.path, path_start, scandir_baton.prefix_len - 1);
-    scandir_baton.path[scandir_baton.prefix_len - 1] = '/';
+    memcpy(scandir_baton.path, path, path_len);
+    scandir_baton.path[path_len] = '/';
 
     results = ag_scandir(path, &dir_list, &filename_filter, &scandir_baton);
     int scan_error = errno;

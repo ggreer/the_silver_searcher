@@ -192,7 +192,9 @@ void load_ignore_patterns(ignores *ig, const char *path) {
     fclose(fp);
 }
 
-static int path_ignore_search(const ignores *ig, const char *temp, const char *filename, const char *suffix) {
+static int path_ignore_search(const ignores *ig, const scandir_baton_t *baton, const char *filename, const char *suffix) {
+    const char *global_path = baton->path + baton->global_offset;
+    const char *temp = ig == root_ignores ? global_path : baton->path + baton->relative_offset;
     int temp_start_pos;
     size_t i;
     int match_pos;
@@ -266,7 +268,7 @@ static int path_ignore_search(const ignores *ig, const char *temp, const char *f
         log_debug("pattern %s doesn't match file %s", ig->regexes[i], filename);
     }
 
-    return opts.ackmate_dir_filter != NULL && regex_matches(opts.ackmate_dir_filter, temp);
+    return opts.ackmate_dir_filter != NULL && regex_matches(opts.ackmate_dir_filter, global_path);
 }
 
 /* This function is REALLY HOT. It gets called for every file */
@@ -324,13 +326,13 @@ int filename_filter(const char *path, const struct dirent *dir, void *baton) {
             log_debug("file %s ignored because name matches extension %s", filename, extension + 1);
             return 0;
         }
-        if (path_ignore_search(ig, scandir_baton->path, name, suffix)) {
+        if (path_ignore_search(ig, scandir_baton, name, suffix)) {
             return 0;
         }
         if (fclass.is_dir) {
             name[len] = '/';
             name[len + 1] = '\0';
-            if (path_ignore_search(ig, scandir_baton->path, name, NULL)) {
+            if (path_ignore_search(ig, scandir_baton, name, NULL)) {
                 return 0;
             }
             name[len] = '\0';
