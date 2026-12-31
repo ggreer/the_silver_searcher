@@ -30,9 +30,9 @@ There are also [graphs of performance across releases](http://geoff.greer.fm/ag/
 
 ## How is it so fast?
 
-* Ag uses [Pthreads](https://en.wikipedia.org/wiki/POSIX_Threads) to take advantage of multiple CPU cores and search files in parallel.
-* Files are `mmap()`ed instead of read into a buffer.
-* Literal string searching uses [Boyer-Moore strstr](https://en.wikipedia.org/wiki/Boyer%E2%80%93Moore_string_search_algorithm).
+* Ag uses [Pthreads](https://en.wikipedia.org/wiki/POSIX_Threads) to take advantage of multiple CPU cores for scanning directories and searching files in parallel.
+* Large files are `mmap()`ed instead of read into a buffer. Smaller files are read into buffers that are reused to reduce allocations.
+* Literal string searching uses AVX2 for short strings, falling back to `memmem()` for case-sensitive searches, then either a hash-based algorithm or [Boyer-Moore](https://en.wikipedia.org/wiki/Boyer%E2%80%93Moore_string_search_algorithm) for case-insensitive searches.
 * Ag compiles each regex once and uses [PCRE2's JIT compiler](https://www.pcre.org/current/doc/html/pcre2jit.html) when available.
 * Instead of calling `fnmatch()` on every pattern in your ignore files, non-regex patterns are loaded into arrays and binary searched.
 
